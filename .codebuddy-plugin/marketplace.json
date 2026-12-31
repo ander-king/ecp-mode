@@ -5,13 +5,13 @@
     "name": "ander-king"
   },
   "metadata": {
-    "version": "1.0.1"
+    "version": "1.0.2"
   },
   "plugins": [
     {
       "name": "ecp-mode",
       "description": "科研模式（ECP）与日常模式切换（/keyan、/richang），内化意图理解与按需跨域/前沿外骨骼",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "source": "./plugins/ecp-mode"
     }
   ]

@@ -1,6 +1,6 @@
 {
   "name": "ecp-mode",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "ECP (Elastic Cognition Prompt) dual-mode Host Mod: /keyan research mode and /richang daily mode. Experimental adapter for Mod-capable WorkBuddy hosts; desktop Library Runtime builds should use the classic dual-channel installer.",
   "author": {
     "name": "ander-king"

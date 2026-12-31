@@ -121,7 +121,9 @@ def main() -> int:
         return 0
 
     tmp = ADAPTER_FILE.with_name(".sync-" + ADAPTER_FILE.name + ".tmp")
-    tmp.write_text(updated, encoding="utf-8", newline="\n")
+    # Write bytes to keep LF endings on all platforms and stay compatible with
+    # Python 3.9 (Path.write_text gained the `newline` argument in 3.10).
+    tmp.write_bytes(updated.encode("utf-8"))
     os.replace(tmp, ADAPTER_FILE)
     print("Synced %s <- core %d chars (sha256 %s), node syntax %s" % (
         ADAPTER_FILE.relative_to(ROOT), len(core_text), digest, node_status))

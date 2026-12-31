@@ -87,7 +87,10 @@ def write_json_atomic(path: Path, data: dict, indent: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name("." + path.name + ".ecp-tmp-%d" % os.getpid())
     text = json.dumps(data, ensure_ascii=False, indent=indent) + "\n"
-    tmp.write_text(text, encoding="utf-8", newline="\n")
+    # Write bytes so the file always uses LF on every platform; Path.write_text
+    # only gained the `newline` argument in Python 3.10, and this project
+    # supports Python 3.9.
+    tmp.write_bytes(text.encode("utf-8"))
     os.replace(tmp, path)
 
 

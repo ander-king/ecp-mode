@@ -2,6 +2,12 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.2] - 2026-12-31
+
+### 修复
+
+- **Python 3.9 兼容**：`Path.write_text(..., newline="\n")` 的 `newline` 参数自 Python 3.10 才支持，导致 3.9 下安装器写 `settings.json`（`scripts/install.py`）与适配器同步（`scripts/sync_core.py`）抛出 `TypeError`。改为二进制写入 UTF-8，所有平台固定 LF 换行，3.9–3.14 均可运行。
+
 ## [1.0.1] - 2026-12-31
 
 CI 与跨平台测试修复，无功能变更。
