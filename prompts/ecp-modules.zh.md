@@ -37,7 +37,7 @@
        ```
      - Crossref DOI 核验：`https://api.crossref.org/works/<DOI>`，返回标题与发表年份必须与拟引用文献一致；核验不了 DOI 的文献只能标为“线索”。
    - 辅助通道：内置 `WebSearch`（适合找新名词、近期综述与 GitHub 实现）。注意：本机直连 `export.arxiv.org` API 实测会超时，**不要把 arXiv 直连作为必经阻塞依赖**——要查 arXiv 最新预印本，用 OpenAlex 按关键词过滤（OpenAlex 已收录 arXiv）或 `WebSearch` 限定 `arxiv.org`。
-   - 本地已有的嵌套 Skill 说明文件（可直接读取参考其用法，未自动挂载顶层目录）：`D:\WorkBuddyHome\skills\auto-empirical-research-skills\skills\` 下的 `openalex` 与 `arxiv` 子目录。
+   - 本地已有的嵌套 Skill 说明文件（可直接读取参考其用法，未自动挂载顶层目录）：`<skills-dir>/auto-empirical-research-skills\skills\` 下的 `openalex` 与 `arxiv` 子目录。
 2. **检索策略（防漏检与防窄化）**：
    - 不要只拿题目表面名词搜（如只搜某题特定物件），把问题**抽象成机制关键词**搜（如把“某容器散热”抽象为 `thermal runaway propagation phase change material optimal control` 或 `radiative cooling porous structure`），中英文/拉丁缩写交叉检索。
    - 时间窗口：优先近 3 年（当前往前推 36 个月）+ 经典奠基文献；明确区分**同行评审正式论文**、**未经同行评审的预印本（标注“预印本，未经同行评审”）**、**官方文档**与**GitHub 开源仓库**。
@@ -106,7 +106,7 @@
     - 若日后安装了 GitHub 样式包 `SciencePlots`（`pip install SciencePlots -i https://pypi.tuna.tsinghua.edu.cn/simple`），因本机**没有安装 LaTeX**，必须用 `['science', 'no-latex']`（不能裸用 `'science'` 默认 LaTeX 样式，会报错）；不装也完全可用上述原生 `rcParams` 出好图。
 
 - **D 类：探索阶段想快速看懂数据分布——可用 `smart-charts` Skill 出离线交互 HTML**
-  - 路径：`D:\WorkBuddyHome\skills\smart-charts__skillhub\`（支持 `--profile` 数据画像与内置事实卡 `plot_stats`，图注数字只允许引用其事实卡中的数值，防图注幻觉数字）。
+  - 路径：`<skills-dir>/smart-charts__skillhub\`（支持 `--profile` 数据画像与内置事实卡 `plot_stats`，图注数字只允许引用其事实卡中的数值，防图注幻觉数字）。
   - 边界：它产出交互 HTML 而非矢量 PDF，适合探索期交互查看，正式报告排版请回到 A/B 类出 PDF/PNG。
 
 ### 2. 所有图的通用交付底线（轻量，几句话）

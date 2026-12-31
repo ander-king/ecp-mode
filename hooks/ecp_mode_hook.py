@@ -61,7 +61,8 @@ def emit(payload: dict) -> None:
 
 
 def safe_session_id(raw) -> str:
-    s = str(raw or "default")[:120]
+    # Blank / whitespace-only ids fall back to "default" instead of a run of underscores.
+    s = str(raw or "").strip()[:120]
     s = re.sub(r"[^A-Za-z0-9_-]", "_", s)
     return s or "default"
 
@@ -142,7 +143,8 @@ def state_ttl_seconds() -> float:
 
 
 def prune_state_dir(keep_sid: str) -> None:
-    """Best-effort cleanup run on mode switches: drop idle session states and abandoned tmp files."""
+    """Best-effort cleanup run on mode switches and periodic re-injection turns:
+    drop idle session states and abandoned tmp files (the current session is always kept)."""
     try:
         d = state_dir()
         if not d.is_dir():
@@ -151,7 +153,7 @@ def prune_state_dir(keep_sid: str) -> None:
         ttl = state_ttl_seconds()
         keep_name = f"{keep_sid}.json"
         for p in d.glob("*.json"):
-            if p.name == keep_name:
+            if p.name == keep_name or p.name.startswith("."):
                 continue
             try:
                 if now - p.stat().st_mtime > ttl:
@@ -212,9 +214,9 @@ def match_switch_cmd(user_text: str, command_names) -> bool:
     first = re.split(r"[\s：:]+", s, maxsplit=1)[0].lower()
     if len(first) <= 1:
         return False
-    # Must be followed by end, whitespace, or a colon to avoid matching prose like "/keynotes are".
+    # Must be followed by end, whitespace (incl. full-width/NBSP), or a colon to avoid matching prose like "/keynotes are".
     tail = s[len(first):len(first) + 1]
-    if tail and tail not in (" ", "\t", "\r", "\n", "：", ":"):
+    if tail and tail not in (" ", "\t", "\r", "\n", "\u3000", "\u00a0", "：", ":"):
         return False
     for name in command_names:
         nl = name.lower()
@@ -223,8 +225,9 @@ def match_switch_cmd(user_text: str, command_names) -> bool:
         # One trailing extra letter: /keyang -> /keyan, /richanga -> /richang
         if len(first) == len(nl) + 1 and first.startswith(nl):
             return True
-        # One dropped letter for names long enough to stay unambiguous: /richan -> /richang
-        if len(nl) >= 6 and len(first) == len(nl) - 1 and nl.startswith(first):
+        # One dropped letter for names with at least 6 letters (slash excluded): /richan -> /richang
+        # (len(nl) counts the leading slash, so >= 7 means >= 6 letters: /keya and /dail do not match.)
+        if len(nl) >= 7 and len(first) == len(nl) - 1 and nl.startswith(first):
             return True
     return False
 
@@ -245,7 +248,7 @@ def build_compact_anchor() -> str:
         "遵循 ECP 科研准则：自动理解意图去偏并直接推进，不反问要不要开始；"
         "反套模板、关键数字脚本实算、不编造文献或 DOI；"
         "跨域仅在基线结构性受阻时触发且每轮最多 1 个子代理并做破裂点与小实验止损；"
-        "多步处理优先写成一个 Python 脚本一次跑完；正式图调用现成成图能力并亲眼看图；"
+        "多步处理优先写成一个 Python 脚本一次跑完；长任务把关键数值、阶段结论与待办落盘成进度工件，压缩或中断后先读回；关键结论做反方自检并复跑验证；正式图调用现成成图能力并亲眼看图；"
         "轻任务直接短答不套科研重流程；只在价值取舍、重大歧义、超域外推风险、安全合规 4 类边界给选项找人拍板。"
         "若上下文压缩后完整准则已不可见，先用 Read 读取 " + core_path + " 恢复全文。</current_mode>"
     )
@@ -269,6 +272,30 @@ DAILY_SWITCH_CONTEXT = (
     "严禁搜索 /richang 或任何文件来查找该命令。若用户除切换外还附带了具体任务内容，立即按日常规则处理该任务；"
     "若只是单独切换模式，只简短回复“已切回日常模式，恢复原规则。”即可。</current_mode>"
 )
+
+
+def detect_switch_marker(prompt: str) -> str:
+    """Return 'research', 'daily' or '' for [ECP_MODE_SWITCH:*] markers.
+
+    Line-anchored markers (how commands/keyan.md and richang.md embed them) win by
+    position. Prose mentions count only when no anchored marker exists, so quoting
+    the other marker inside a command template cannot flip the intended switch.
+    """
+    if not prompt:
+        return ""
+    hits = [(m.start(), m.group(1)) for m in re.finditer(r"(?m)^[ \t]*\[ECP_MODE_SWITCH:(RESEARCH|DAILY)\]", prompt)]
+    if hits:
+        hits.sort()
+        return "research" if hits[0][1] == "RESEARCH" else "daily"
+    pos_r = prompt.find(RESEARCH_MARK)
+    pos_d = prompt.find(DAILY_MARK)
+    if pos_r < 0 and pos_d < 0:
+        return ""
+    if pos_d < 0:
+        return "research"
+    if pos_r < 0:
+        return "daily"
+    return "research" if pos_r < pos_d else "daily"
 
 
 def main() -> None:
@@ -298,18 +325,17 @@ def main() -> None:
         turns = 0
 
     user_text = extract_user_text(prompt)
-    has_research_mark = RESEARCH_MARK in prompt
-    has_daily_mark = DAILY_MARK in prompt
+    marker = detect_switch_marker(prompt)
 
-    is_daily_switch = has_daily_mark or (
-        not has_research_mark
+    is_daily_switch = (marker == "daily") or (
+        marker != "research"
         and (
             match_switch_cmd(user_text, DAILY_COMMANDS)
             or is_chinese_alias_switch(user_text, DAILY_ALIASES)
         )
     )
-    is_research_switch = has_research_mark or (
-        not has_daily_mark
+    is_research_switch = (marker == "research") or (
+        marker != "daily"
         and (
             match_switch_cmd(user_text, RESEARCH_COMMANDS)
             or is_chinese_alias_switch(user_text, RESEARCH_ALIASES)
@@ -332,6 +358,9 @@ def main() -> None:
 
     if mode == "research":
         new_turns = turns + 1
+        if new_turns % REINJECT_EVERY == 0:
+            # Periodic re-injection turns also sweep idle session states (current session kept).
+            prune_state_dir(sid)
         write_state(sid, {"mode": "research", "turns": new_turns})
         if new_turns % REINJECT_EVERY == 0:
             core = load_core_text()

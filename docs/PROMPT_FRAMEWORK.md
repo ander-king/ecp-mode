@@ -14,7 +14,7 @@
 | 精简版 | 约 550 字，保留来源标注、反模板、基线对照、不确定性与人审边界 | `prompts/ecp-mini-prompt.zh.md` | 小参数模型或上下文预算很紧时替代完整主提示词 |
 | 工具 | `verify-doi` / `search`（Crossref / OpenAlex，纯标准库） | `tools/verify_doi.py` | 模型按需通过 Bash 调用 |
 
-> **运行时版 vs 完整版**：`core/ecp-research-core.md` 是为「每轮注入的 WorkBuddy 模式准则」压缩的工程版本（约 3,800 字符），去掉了个人环境路径与需要人工填写的参数槽，把「反幻觉、来源与置信度、实算、反模板、外骨骼触发与止损、成图、输出契约、人工边界」保留为可执行条款；`prompts/ecp-core-prompt.zh.md` 是面向任意大模型可直接复制的完整框架（含篇幅硬上限参数槽等）。
+> **运行时版 vs 完整版**：`core/ecp-research-core.md` 是为「每轮注入的 WorkBuddy 模式准则」压缩的工程版本（约 4,100 字符），去掉了个人环境路径与需要人工填写的参数槽，把「反幻觉、来源与置信度、实算、反模板、外骨骼触发与止损、成图、输出契约、人工边界」保留为可执行条款；`prompts/ecp-core-prompt.zh.md` 是面向任意大模型可直接复制的完整框架（含篇幅硬上限参数槽等）。
 
 ---
 
@@ -103,3 +103,26 @@
 **闭环修复**：加入软性“建议字数”后 P3 仍写到 9,018 字符；改为在任务中给硬性上限 1,800 字符后，同一 ECP 输出 **1,698 字符（压缩 81.2%）**，且保留量纲统一、CVaR 尾部风险、人工拍板选项与不确定性区分。结论：**“建议字数”约束力弱，“硬上限参数槽”有效**，已固化进 `core/` 与 `prompts/`。
 
 > 诚实声明：以上每格仅 1 次运行、共 3 题且含 LLM 裁判评分，属于方向性试点证据而非统计显著结论；正式评估请按上面的 20 题四臂方案执行。
+
+---
+
+## 7. v1.1 认知与提示词迭代：外部化认知、反方自检与验证前置
+
+v1.1 除工程加固外，也对运行时准则（`core/ecp-research-core.md`）与精简锚点做了一次有边界的迭代：**不加新流程仪式，只补三类有认知科学 / agent harness 研究证据支持、且可被测试守护的认知支架**（其中反方自检属间接借鉴），并用确定性测试守住注意力预算。
+
+| 改动 | 做法（落在哪里） | 借鉴的前沿证据 | 边界 |
+|---|---|---|---|
+| 反方自检（consider-the-opposite） | §一：对支撑主线的关键结论先想 1–2 个最可能推翻它的情形/反例并核对证据，证据不足就降置信度或标待验证 | 去偏研究中的「考虑反例」范式（Lord, Lepper & Preston, 1984）；认知强制函数降低对 AI 输出的过度依赖（Buçinca et al., 2021, arXiv:2102.09692） | 轻任务跳过；只做内部自检，不输出仪式化段落 |
+| 外部化工作记忆（externalized working memory） | §五：长任务把关键数值、阶段结论、未决问题与下一步写入工作目录的 `progress.md` / `results.json` 等工件；压缩、中断或跨会话续做时先读回工件 | Anthropic《Effective context engineering for AI agents》（上下文是有限注意力预算，用结构化笔记/文件做 just-in-time 检索）；Anthropic《Effective harnesses for long-running agents》（用进度文件与特性清单跨上下文窗口交接） | 只在长任务/多轮分析启用；轻问答不落盘；工件放工作目录，不写用户原始数据；只读/冻结工程改放临时目录的独立子目录 |
+| 验证前置与第二路径复核 | §五：写下「已验证/已修复/已算出」前实际重跑关键脚本或断言并以真实输出校准；核心数字用第二路径（量纲、独立公式、抽样手算）复核，不一致先查因 | Chain-of-Verification（Dhuliawala et al., 2023, arXiv:2309.11495）；Reflexion（Shinn et al., 2023, arXiv:2303.11366）；长程 harness 的端到端验收实践 | 不新增强制子代理复核；无法核实的如实标不确定度 |
+
+**harness 层的配合（不改准则正文也已生效的）**：
+
+- **提示缓存安全**：模式准则只经 `UserPromptSubmit` 的 `additionalContext` 消息级注入，不改系统提示词与工具集（Anthropic《Lessons from building Claude Code: prompt caching is everything》）。
+- **注入位置与节奏**：精简锚点贴在用户消息之后的最后提醒位；长会话按每轮锚点 + 每 12 轮完整准则重注入对抗指令衰减与上下文压缩（对着「Lost in the Middle」的中间遗忘与 context rot；压缩时机不押注未文档化的 PreCompact/SessionStart(compact) 行为）。
+- **注意力预算护栏**：`core/ecp-research-core.md` 设 4400 字符硬预算（当前约 4100），锚点设 640 字符上限，均由单测守护；超预算必须把细节移入 `prompts/` 按需模块而不是继续堆主准则。
+- **可复现性**：注入文本（完整准则、精简锚点、日常切换段）都是确定性常量，不含时间戳/会话 ID，测试断言两次调用逐字节相同。
+
+**诚实边界与与 §5 纪律的关系**：本轮对 core 的修改是 §5.1「总字数只减不增、需 ≥2 题型证据」的一次显式例外——core 由 3812 增至 4127 字符（+315），并以 4400 字符硬预算封顶；新增条款尚未经过新的盲评，属于「机制对齐证据 + 确定性护栏」，**不能宣称盲评得分提升**。若后续 20 题四臂盲评显示信息密度/信噪比下降，应优先回滚 §一 的「反方自检」条目或压缩其他段落；反方自检借鉴的是去偏与人因研究的间接证据（consider-the-opposite、认知强制函数），并非针对 LLM 科研任务的直接随机对照试验。其余改动继续遵循 §5 纪律：只加可解释、可测试、不依赖特定题型特例的条款。
+
+参考：<https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents>、<https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents>、<https://claude.com/blog/lessons-from-building-claude-code-prompt-caching-is-everything>、<https://arxiv.org/abs/2303.11366>、<https://arxiv.org/abs/2309.11495>、<https://arxiv.org/abs/2307.03172>、<https://arxiv.org/abs/2102.09692>

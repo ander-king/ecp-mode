@@ -124,7 +124,14 @@ def main() -> int:
     # Write bytes to keep LF endings on all platforms and stay compatible with
     # Python 3.9 (Path.write_text gained the `newline` argument in 3.10).
     tmp.write_bytes(updated.encode("utf-8"))
-    os.replace(tmp, ADAPTER_FILE)
+    try:
+        os.replace(tmp, ADAPTER_FILE)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     print("Synced %s <- core %d chars (sha256 %s), node syntax %s" % (
         ADAPTER_FILE.relative_to(ROOT), len(core_text), digest, node_status))
     return 0

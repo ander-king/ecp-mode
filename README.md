@@ -68,7 +68,7 @@ flowchart LR
 | 模式 | 触发 | 注入行为 | 你的原有规则 |
 |---|---|---|---|
 | 🌓 日常模式（默认） | 未切换 / `/richang` | **零注入**，钩子原样放行 | 完全按你原来的全局规则走 |
-| 🔬 科研模式（ECP） | `/keyan`、`/ecp-research` 或中文“进入科研模式” | 首轮注入完整 ECP 准则；后续每轮注入精简锚点（约 300 字）；每 12 轮自动重注入完整准则防上下文压缩丢失 | 流程仪式条款（强制复述确认、强制多路径展示、默认子代理复核等）按 ECP 内化执行；**安全、权限、合规红线始终保留** |
+| 🔬 科研模式（ECP） | `/keyan`、`/ecp-research` 或中文“进入科研模式” | 首轮注入完整 ECP 准则；后续每轮注入精简锚点（约 420 字）；每 12 轮自动重注入完整准则防上下文压缩丢失 | 流程仪式条款（强制复述确认、强制多路径展示、默认子代理复核等）按 ECP 内化执行；**安全、权限、合规红线始终保留** |
 
 **关键设计**
 
@@ -109,15 +109,15 @@ python -X utf8 -B scripts/install.py install --dry-run
 python -X utf8 -B scripts/install.py status
 
 # 指定 WorkBuddy 配置目录（默认 $WORKBUDDY_CONFIG_DIR 或 ~/.workbuddy）
-python -X utf8 -B scripts/install.py install --workbuddy-home "D:/WorkBuddyHome"
+python -X utf8 -B scripts/install.py install --workbuddy-home "D:/path/to/your-workbuddy-home"
 ```
 
-`install` 会做 4 件事：
+`install` 的顺序与安全保证：
 
-1. 复制钩子、提示词核心与 DOI 核验工具到 `<workbuddy-home>/ecp-mode/{hooks,core,tools}/`；
-2. 复制 `commands/keyan.md`、`commands/richang.md` 到 `<workbuddy-home>/commands/`（若已存在同名但内容不同的文件，先自动备份到 `ecp-mode/backups/commands/`）；
-3. 先备份 `settings.json` 到 `ecp-mode/backups/settings/`，再向 `hooks.UserPromptSubmit` **追加一条**指向本插件的命令钩子（保留你已有的其他所有 hook；重复安装会替换自己的旧条目，不会重复堆叠）；
-4. 在临时状态目录里对安装后的钩子跑一次真实自检（`/keyan` → 继承 → `/richang` → 日常放行），并写入 `install-manifest.json`。
+1. **先校验、零写入兜底**：探测 `--python` 确实是可运行的 Python 3.9+（`-c` 探针，并把解释器规范化为绝对路径）；确认 `settings.json` 合法；若 `commands/keyan.md`、`commands/richang.md` 已有你自有的同名命令（不含 `[ECP_MODE_SWITCH:` 标记且内容不同于仓库模板），默认拒绝覆盖并提示用 `--force`（先备份再覆盖）。
+2. **复制文件**：把钩子、提示词核心与 DOI 核验工具复制到 `<workbuddy-home>/ecp-mode/{hooks,core,tools}/`，把 `commands/keyan.md`、`commands/richang.md` 复制到 `<workbuddy-home>/commands/`；被覆盖的旧文件先备份到 `ecp-mode/backups/`。
+3. **先自检、后注册**：用配置的解释器在临时状态目录对安装后的钩子跑真实自检（`/keyan` → 继承 → `/richang` → 日常放行）；失败时回滚本次复制的 5 个文件，`settings.json` 与 `install-manifest.json` 都不落盘。
+4. **原子写入**：自检通过后才备份并更新 `settings.json`（向 `hooks.UserPromptSubmit` 追加一条指向本插件的命令钩子，替换自己的旧条目并保留其他所有 hook），再写入 `install-manifest.json`。钩子条目 `timeout` 为 `10`（宿主单位是秒）。
 
 ### 安装后请这样验证（1 分钟）
 
@@ -127,7 +127,7 @@ python -X utf8 -B scripts/install.py install --workbuddy-home "D:/WorkBuddyHome"
 4. 接着随便丢一句模糊想法（例如“只有 7 组均值数据，想预测去除率，感觉直接拟合曲线不靠谱”），观察它是否直接按科研模式分析推进：不喊流程口号、不复述目标等你确认、不反问“要不要开始”。
 5. 输入 `/richang` 切回日常，下一句应恢复你原来的行为方式。
 
-> 提示：`/keyan 你的想法` 可以一步到位——切换模式并立即处理随命令附带的任务。手滑多打/少打一个字母（如 `/keyang`、`/richan`）也能被容错识别并明确告诉模型“这是模式切换，不要去搜索这个命令”。
+> 提示：`/keyan 你的想法` 可以一步到位——切换模式并立即处理随命令附带的任务。手滑多打一个字母（如 `/keyang`）总能被容错识别；`/richang`、`/ecp-research` 这类 6 个字母以上的命令少打一个字母（如 `/richan`）也会容错，并明确告诉模型“这是模式切换，不要去搜索这个命令”。
 
 ### 方式 B：Windows 一键安装脚本？
 
@@ -183,7 +183,7 @@ ECP 框架的早期对照实验（每格 n=1 的方向性试点，非统计显�
 - 分项均分领先：人工复核边界 9.17 vs 6.33；来源与不确定性 9.17 vs 7.17；抗模板与机制适配 9.33 vs 8.33；科学正确性 9.17 vs 8.00。
 - 暴露并修复的真实短板：ECP 组曾出现“信噪比下降”（该维度 7.50 vs 8.67），甚至写出 9,018 字符；改为在任务指令中给 **硬性字数上限 1,800 字符** 后，同一 ECP 实测输出 **1,698 字符**（压缩 81.2%），且保留了量纲统一、CVaR 尾部风险、人工拍板选项与不确定性区分。因此 `core/ecp-research-core.md` 内置了“一事只说一次 + 硬上限视为不可突破约束 + 轻任务降级”等条款。
 
-自动化测试（本仓库 CI，Ubuntu + Windows，Python 3.9 / 3.13 / 3.14）：覆盖钩子安全契约、模式切换/误触保护/会话隔离/周期性重注入、状态目录自动清理与旧格式兼容、安装器幂等/备份/卸载/损坏配置中止/解释器校验、核心与 Mod 适配器同步、版本记录一致性、无个人路径泄漏、ESM 语法检查等 47 项用例。
+自动化测试（本仓库 CI，Ubuntu + Windows，Python 3.9 / 3.13 / 3.14）：覆盖钩子安全契约与纯函数边界、模式切换/误触保护/会话隔离/周期性重注入、状态目录自动清理与旧格式兼容、安装器幂等/解释器探针与路径规范化/自检前移与失败回滚/同名命令保护/`--dry-run` 计划/卸载/损坏配置中止、核心与 Mod 适配器同步、跨文件命令契约、版本记录一致性、无个人路径泄漏、ESM 语法检查等；各版本用例数与 CI 结果见 CHANGELOG 与仓库 Actions 页面。
 
 ---
 
@@ -286,7 +286,7 @@ ecp-mode/
 ## 开发、测试与二次开发
 
 ```bash
-# 运行全部测试（约 30–60 秒）
+# 运行全部测试（约 60–90 秒）
 python -X utf8 -B -m unittest discover -s tests -v
 
 # 修改 core/ecp-research-core.md 后同步到 Mod 适配器并跑 ESM 语法检查
@@ -301,7 +301,7 @@ python scripts/bump_version.py --check
 ```
 
 - 发版流程：`bump_version.py` 改号 → 手写 `CHANGELOG.md` 条目 → 提交并打 `vX.Y.Z` 标签推送（CI 全绿后再发布 Release）。
-- 状态目录生命周期：`state/<session>.json` 带 `v` 与 `updated_at` 字段；每次模式切换时自动清理超过 30 天未活动的其他会话状态（`ECP_MODE_STATE_TTL_DAYS` 可调）及超过 1 小时的遗留临时文件。
+- 状态目录生命周期：`state/<session>.json` 带 `v` 与 `updated_at` 字段；每次模式切换以及科研模式第 12 轮周期重注入时，自动清理超过 30 天未活动的其他会话状态（`ECP_MODE_STATE_TTL_DAYS` 可调）及超过 1 小时的遗留临时文件。
 
 - 钩子行为契约写在 `hooks/ecp_mode_hook.py` 文件头；改逻辑前先看 `tests/test_hook.py`。
 - 安装器行为契约写在 `scripts/install.py` 文件头；改写入逻辑前先看 `tests/test_installer.py`。

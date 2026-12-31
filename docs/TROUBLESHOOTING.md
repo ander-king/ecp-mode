@@ -81,13 +81,13 @@ python -X utf8 -B scripts/install.py status
 
 ## 9. 钩子路径包含空格或中文
 
-安装器生成的钩子命令对解释器路径与脚本路径都加了双引号，并统一使用正斜杠，通常无需处理。若你手动改过 `settings.json`，请保持：
+安装器生成的钩子命令始终给脚本路径加双引号，解释器路径仅在包含空格时加引号，并统一使用正斜杠，通常无需处理。若你手动改过 `settings.json`，请保持：
 
 ```json
 "command": "\"<PYTHON_PATH>\" -X utf8 -B \"<CONFIG_DIR>/ecp-mode/hooks/ecp_mode_hook.py\""
 ```
 
-并确认 `timeout` 是毫秒（推荐 `5000`）。
+并确认 `timeout` 使用**秒**为单位（推荐 `10`，即 10 秒；官方默认 60 秒。旧版安装器写的 `5000` 实际是 5000 秒、形同无超时保护，重跑 `install` 会自动改为 `10`）。
 
 ## 10. 想快速重置某个会话的模式 / 手动清理状态文件
 
@@ -98,8 +98,14 @@ python -X utf8 -B scripts/install.py status
 ```
 
 - `v` 是状态结构版本（当前为 `2`），`updated_at` 是最后一次写入的 Unix 秒。钩子读取只依赖 `mode` 与 `turns`，旧版本留下的、没有这两个字段的文件照样能读，下次切换模式或写入时自动补上。
-- **自动清理**（无需定期手动维护）：每次模式切换（`/keyan`、`/richang` 及其别名与中文切换短语）时，钩子会顺手清理 state 目录（按文件 mtime 判断，不读 `updated_at`）：
+- **自动清理**（无需定期手动维护）：每次模式切换（`/keyan`、`/richang` 及其别名与中文切换短语）以及科研模式第 12 轮周期重注入时，钩子会顺手清理 state 目录（按文件 mtime 判断，不读 `updated_at`）：
   - 其他会话的 `*.json`：mtime 距今超过 TTL 的删除。TTL 默认 30 天，可用环境变量 `ECP_MODE_STATE_TTL_DAYS` 调整，单位为天、可取小数（`0.5` 即 12 小时，`0` 表示每次切换都清掉其他会话）；非数字、负数或大于等于 36500 时回退为默认 30 天。与其他 `ECP_MODE_*` 变量一样，要设在启动 WorkBuddy 的环境里，改后重启 WorkBuddy 生效。
   - 遗留的 `.tmp-*.json`（原子写入被打断留下的临时文件）：mtime 超过 1 小时的删除。
   - 当前会话自己的状态文件不受影响；`hook_debug.log` 不参与这项清理，仍按体积滚动（超过约 120 KB 时截断、保留末尾 60 KB）。清理失败会被静默忽略，不影响模式切换。
 - **手动重置**：停止 WorkBuddy 后删除 `<config>/ecp-mode/state/<session_id>.json` 即可（下次打开该会话按日常模式处理）；想立刻回收空间，可一并删掉 `state/` 下其他久不使用的 `*.json`，不必等自动清理。不要在 WorkBuddy 运行时删除正在使用的状态文件。
+
+## 11. `install` 拒绝覆盖同名命令 / 报解释器不可用 / 自检失败
+
+- **`refusing to overwrite non-ECP command file(s) ...`**：`commands/keyan.md` 或 `commands/richang.md` 已存在，且不含 `[ECP_MODE_SWITCH:` 托管标记、内容也不同于仓库模板，被判定为你自有的命令。此时安装器不写任何文件（返回码 1；`--dry-run` 同样拒绝）。确需用 ECP 版本替换，请先自行备份，再重跑 `install --force`（会先备份到 `ecp-mode/backups/commands/` 再覆盖）。
+- **`is not a usable Python 3.9+ interpreter` / `Python interpreter not found`**：`--python` 指向的文件不存在，或不是能运行的 Python 3.9+（探针 `-c` 执行失败、超时或版本过低）。用 `install --workbuddy-home <目录> --python "<完整解释器路径>"` 重装；相对路径与 `~` 会先被规范化为绝对路径，再写入钩子命令与安装清单。
+- **`installed hook failed self-check ... rolled back` / `failed while writing settings.json/install-manifest.json ... rolled back`**：安装器已把本次复制的 5 个文件恢复为安装前内容、把 `settings.json` 恢复原状，没有注册坏钩子，也不会留下 `.ecp-tmp-*` 临时文件；按报错修好原因（例如解释器不可执行、`install-manifest.json` 位置被同名目录占用）后重试即可。`ecp-mode/backups/` 下已生成的备份会保留。

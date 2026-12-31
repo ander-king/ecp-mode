@@ -85,7 +85,7 @@ flowchart TB
 - 状态文件不存在或损坏时按 `daily` 处理（fail-open，绝不误注入科研准则）。
 - 切换到 `daily` 时 `turns` 归零；切换到 `research` 时 `turns` 归零。
 - 切换为 `daily` 的当轮额外注入一段「历史 ECP 规则即刻失效」上下文，避免前几轮科研模式历史残留影响日常对话。
-- 状态生命周期：写入附带 `v`（结构版本号，当前 2）与 `updated_at`（Unix 秒）；读取只依赖 `mode`/`turns`，旧版无新字段的文件保持兼容。每次模式切换时顺手清理：mtime 超过 TTL（默认 30 天，可用 `ECP_MODE_STATE_TTL_DAYS` 调整）的其他会话状态文件，以及超过 1 小时的遗留 `.tmp-*.json`；`hook_debug.log` 不受影响，继续按体积滚动。
+- 状态生命周期：写入附带 `v`（结构版本号，当前 2）与 `updated_at`（Unix 秒）；读取只依赖 `mode`/`turns`，旧版无新字段的文件保持兼容。每次模式切换以及科研模式第 12 轮周期重注入时顺手清理：mtime 超过 TTL（默认 30 天，可用 `ECP_MODE_STATE_TTL_DAYS` 调整）的其他会话状态文件，以及超过 1 小时的遗留 `.tmp-*.json`；`hook_debug.log` 不受影响，继续按体积滚动。
 
 ### 2.4 钩子安全契约
 
@@ -96,14 +96,14 @@ flowchart TB
 | 编码无关 | 读取用 `sys.stdin.buffer.read().decode("utf-8", errors="replace")`；输出 `json.dumps(..., ensure_ascii=True)` 纯 ASCII，中文以 `\uXXXX` 转义 |
 | 空/无内容响应 | 输出 `{"hookSpecificOutput": {}, "suppressOutput": true}`（不输出 `{}`，避免被宿主当普通 stdout 文本注入） |
 | 零接管日常 | 日常模式普通消息不写状态、不注入任何上下文 |
-| 快速启动 | 仅导入 `json/os/re/sys/time/pathlib`，实测单次执行约几十毫秒，远小于 5000ms 超时 |
+| 快速启动 | 仅导入 `json/os/re/sys/time/pathlib`，实测单次执行约几十毫秒，远小于 10 秒钩子超时（宿主按秒解析配置，官方默认 60 秒；旧版安装器写的 5000 实为 5000 秒） |
 | 隐私 | 调试日志默认只记 `ts/sid前16位/raw_len/cmd首词/decision`；不记正文；`ECP_MODE_DEBUG=off` 可关闭；`ECP_MODE_DEBUG=full` 才记前 80 字 |
 | 文件体积 | `hook_debug.log` 超过约 120 KB 时保留最后 60 KB 滚动截断 |
 
 ### 2.5 注入文本设计
 
 - **切换科研**：`build_research_switch_context()` = 切换确认 + 禁止搜索命令的强指令 + `core/ecp-research-core.md` 全文 + `</current_mode>` 包裹。
-- **科研后续轮**：`build_compact_anchor()` 约 300 字精简锚点，覆盖核心行为（自动理解去偏、反套模板、实算/反幻觉、跨域触发与止损、脚本化执行、成图与亲眼看图、轻任务降级、4 类人工边界），并给出核心文件路径以便上下文压缩后 `Read` 恢复全文。
+- **科研后续轮**：`build_compact_anchor()` 约 420 字精简锚点，覆盖核心行为（自动理解去偏、反套模板、实算/反幻觉、跨域触发与止损、脚本化执行、外部化工作记忆与反方自检、成图与亲眼看图、轻任务降级、4 类人工边界），并给出核心文件路径以便上下文压缩后 `Read` 恢复全文；同时设 640 字符上限与确定性断言（不含时间戳/会话 ID）。
 - **周期重注入**：`turns % 12 == 0` 时重注入完整准则，对抗长对话上下文压缩导致的模式遗忘。
 - **切换日常**：`DAILY_SWITCH_CONTEXT` 明确重置状态、宣告历史 ECP 规则失效、禁止搜索命令。
 
@@ -118,11 +118,11 @@ flowchart TB
 ## 3. 安装器（scripts/install.py）
 
 - **纯标准库**，Python 3.9+。路径全部由 `--workbuddy-home` / `WORKBUDDY_CONFIG_DIR` / `~/.workbuddy` 推导，无硬编码盘符。
-- **钩子命令生成**：`"<python>" -X utf8 -B "<hook path>"`，路径统一正斜杠（Windows Git Bash / `bash -c` 可直接执行）。
-- **settings 合并**：只识别命令字符串包含 `ecp_mode_hook.py` 的条目为「自己的旧条目」并移除；其他 hook 组原样保留（包括带 matcher 的组）。空数组/空键清理仅在卸载时进行。
-- **备份**：覆盖 `settings.json` 与同名命令文件前均备份到 `<config>/ecp-mode/backups/`，带毫秒时间戳避免冲突。
+- **钩子命令生成**：`"<python>" -X utf8 -B "<hook path>"`，路径统一正斜杠（Windows Git Bash / `bash -c` 可直接执行）；`--python` 先规范化为绝对路径（相对路径按当前目录、`~/` 展开、PATH 裸名解析），探针、钩子命令、自检、`install-manifest.json` 与 dry-run 提示共用同一路径。条目注册为 `{"type": "command", "command": ..., "timeout": 10}`，单位是秒（实测 5.13.2 把配置值 ×1000 转成毫秒，官方默认 60 秒），按毫秒的直觉填大数会让超时形同虚设。
+- **settings 合并**：只处理 `hooks.UserPromptSubmit` 中命令字符串包含 `ecp_mode_hook.py` 的条目（视为「自己的旧条目」移除后追加一条）；其他 hook 组原样保留（包括带 matcher 的组）。`PreCompact` 等事件当前不注册也不清理。空数组/空键清理仅在卸载时进行。
+- **备份**：覆盖前一律先备份到 `<config>/ecp-mode/backups/`，分 `settings/`、`commands/`、`managed/`（升级覆盖旧版 hook/core/tools 前）三类，文件名带毫秒时间戳避免冲突；`--dry-run` 不备份，失败回滚也不删已产生的备份。
 - **原子写**：`settings.json` 先在内存完成全部修改，再写同目录临时文件 + `os.replace`；缩进自动探测（默认 2 空格）。
-- **自检**：安装完成后在 `tempfile.TemporaryDirectory` 中用 `ECP_MODE_STATE_DIR` 指向临时目录，真实启动安装版钩子验证四条路径（`/keyan` 切换、后续继承、`/richang` 重置、日常普通消息零注入），不污染真实会话状态。
+- **自检与回滚**：5 个托管文件复制完、`settings.json` 尚未写入时，在 `tempfile.TemporaryDirectory` 中用 `ECP_MODE_STATE_DIR` 指向临时目录，真实启动安装版钩子验证四条路径（`/keyan` 切换、后续继承、`/richang` 重置、日常普通消息零注入），不污染真实会话状态。自检失败、复制中途 `OSError`、或最后写 `settings.json` / `install-manifest.json` 失败时统一回滚：把这 5 个文件恢复为安装前快照（新建的删除、被覆盖的写回原字节），写盘失败时恢复 `settings.json` 原字节（或删掉新建的）并清理遗留临时文件，返回 1 且不吐 traceback。快照阶段若目标路径存在却读不出，直接报错零写入；自检失败时 `settings.json` 与 `install-manifest.json` 本就未写入。
 - **卸载**：只删 ECP 托管条目；托管命令仅当内容仍含 `[ECP_MODE_SWITCH:` 标记时删除，否则保留并警告；安装目录整体改名归档（不递归删除）。
 
 ## 4. 实验性 Host Mod 适配器（plugins/ecp-mode）
@@ -148,7 +148,7 @@ flowchart TB
 - `python scripts/bump_version.py X.Y.Z` 一次更新 `VERSION`、`.codebuddy-plugin/marketplace.json`（`metadata.version` + 插件条目版本）、`plugins/ecp-mode/.codebuddy-plugin/plugin.json`、`docs/COMPATIBILITY.md` 的版本标记，并调用 `scripts/sync_core.py` 写入 `ECP_CORE_VERSION`。
 - `python scripts/bump_version.py --check` 校验所有记录位置彼此一致；unittest 与 CI 都会运行。
 - `CHANGELOG.md` 仍由人工按 Keep a Changelog 风格撰写，脚本不自动生成发布说明。
-- 安装器 `status` 会解析钩子命令中的解释器路径并校验其存在性，同时提示「已安装版本 ≠ 当前仓库版本」的可更新状态。
+- 安装器 `status` 会解析钩子命令中的解释器路径并校验其存在性、打印每条 ECP 钩子的 timeout 解析值（如 `10s (host applies x1000 -> 10000ms)`；遇到旧版 5000 这类毫秒直觉值会提示重新 install；缺省则标注宿主默认 60 秒），同时提示「已安装版本 ≠ 当前仓库版本」的可更新状态。
 
 ## 7. 关键设计决策记录
 
@@ -162,3 +162,47 @@ flowchart TB
 | 钩子不注册 `prompt.submit` 拦截 | 一旦拦截逻辑与宿主协议不一致就会阻塞全部聊天；模式提示用 `additionalContext` 更安全 |
 | 错误时 fail-open（按日常处理 / 空注入） | 可用性优先：插件故障最多是「科研模式暂时没生效」，绝不能让用户发不出消息 |
 | 纯标准库、零依赖 | 降低安装门槛与供应链风险；单文件易审计 |
+
+## 8. 与前沿实践的对照（2026-12）
+
+把 ECP 的几个关键取舍放回 2026 年底的公开实践里对照：每条先写外部做法与来源，再写我们据此做了什么、放弃了什么。外部资料只用来校准设计判断，不构成兼容性承诺。
+
+### 8.1 提示缓存：状态切换走消息，不动系统提示与工具集
+
+Anthropic 工程博客《Lessons from building Claude Code: prompt caching is everything》讲得很直白：提示缓存按请求前缀逐字节匹配，系统提示词、工具定义、模型任何一处在中途变动，从变动处往后的缓存全部失效。所以 Claude Code 进入 Plan Mode 时不换工具集，而是让模型收到一条说明当前状态的系统消息；中途才确定的信息（如日期）放进下一条用户消息或工具结果里的 `<system-reminder>`，而不是回头改系统提示。
+
+ECP 对照：经典钩子从不改写系统提示词与工具集，模式切换和每轮锚点都只走 `UserPromptSubmit` 的 `additionalContext`，以消息级系统提醒贴在用户消息之后，对缓存前缀零改动。实验性 Mod 适配器靠 `prompt.section` 把准则追加进记忆段，这段文本落在请求前缀里，模式切换时 `$.ui.invalidate('prompt.section')` 让注入段出现或消失，前缀随之改写、缓存重新预热；叠加桌面 Library Runtime 不把 Mod 命令接入聊天斜杠命令表这一实测限制（§4、[COMPATIBILITY.md](COMPATIBILITY.md)），官方路径坚持经典双通道又多了一条与模型无关的理由。
+
+来源：<https://claude.com/blog/lessons-from-building-claude-code-prompt-caching-is-everything>
+
+### 8.2 压缩之后：不押注一次性的回注时机
+
+Claude Code 的 hooks 在压缩前后都留了口子：`PreCompact` 在压缩前触发，退出码 0 时纯文本 stdout 成为压缩摘要的指令；`SessionStart` 的 matcher 支持 `startup`/`resume`/`clear`/`compact`/`fork`，其 stdout 或 `additionalContext` 会成为新上下文的开头；压缩完成后还有 `PostCompact`。
+
+WorkBuddy 5.13.2 介于两者之间，要分清「官方文档承认的」与「安装包里有的」。官方 Hook 文档列出 7 个事件，含 `PreCompact`（matcher 匹配 `trigger`：`manual`/`auto`，exit 0 时 stdout 作为压缩指导），`SessionStart` 的 `source` 则写着「目前仅支持 `startup`」，也没有 `PostCompact`。只读核查 5.13.2 安装包与宿主日志可见：`PreCompact` 的原始 stdout 除进入压缩指令外，还会存入 `hookContexts.preCompactInstructions`（社区 runtime-facts 记录了该字段）——“下一条用户消息尾部再注入”这一行为由 5.13.2 bundle 核实；`SessionStart` 实际会 emit `source=compact` 并执行钩子；`PostCompact` 的输出被丢弃。但这些都是未文档化的实现细节——宿主取的是原始 stdout 字符串，照官方示例输出 JSON 会让整段 JSON 进压缩器——再注入效果也未经真机验证，跨版本没有保证。
+
+ECP 的取舍：不押注未文档化、未验证的压缩回注时机。科研模式每轮都注入约 420 字的精简锚点（含 `core/ecp-research-core.md` 路径，摘要挤掉全文也能 `Read` 回来），每 12 轮重注入完整准则（§2.5），所以「压缩后有没有钩子来救」不影响模式保持。`PreCompact` 列为 P2 可选增强，尚未实现、当前版本不注册；将来若做，约定为默认关闭的 opt-in 开关、只读取 research 状态、输出纯文本指引（保留当前模式、核心文件路径、未决决策与待办）。在此之前钩子只接管 `UserPromptSubmit` 一个事件，保持最小侵入面。
+
+来源：<https://code.claude.com/docs/zh-CN/hooks>、<https://www.workbuddy.ai/docs/zh/ide/Features/Hooks>、<https://github.com/renky1025/agent-skills/blob/main/workbuddy-context-handoff/references/runtime-facts.md>
+
+### 8.3 注入节奏：周期重注入是经验值，不是定律
+
+长会话里早期指令的遵从率会随轮数衰减，这是做 agent 的人的共同体感：把关键提醒放到靠近生成位置的消息尾部、按周期重新 grounding，比只在开场写一次更稳。社区常见做法是每 5–10 轮重注入一次关键上下文，同时控制注入文本别把窗口吃满。我们没找到公开的对照实验，所以把这些数字当经验而非定律。
+
+ECP 取 `REINJECT_EVERY = 12`：比常见的 5–10 轮更稀疏，因为科研模式每轮已有锚点兜底，完整准则只在锚点不够用时补强；锚点本身贴在消息尾部，紧邻生成位置。它写成 `hooks/ecp_mode_hook.py` 的模块常量而非环境变量，是为了不让配置面继续膨胀（现有 `ECP_MODE_*` 只覆盖调试、状态目录与 TTL）。这个值应按实际模型与题型做 A/B，我们不自称最优。
+
+### 8.4 Skills 与命令模板：模式切换要确定性
+
+Claude Code 插件文档写明 Commands 是较旧的格式、新工作建议写成 Skill：Skill 是 `SKILL.md` 加可选的 `references/`、`scripts/`，由模型按 description 自主触发，用户也能按名调用。方向没错，但模式切换是确定性状态，不能交给"模型想起来调一下"——漏一次，整场科研对话就在日常模式里跑完。
+
+所以 ECP 保留 `commands/keyan.md`、`commands/richang.md` 作为 `/keyan`、`/richang` 的菜单入口与状态标记（正文首行 `ECP_MODE_SWITCH`），由钩子对标记和命令名双重识别，不依赖模板是否展开（§2.2）。`prompts/` 下的长文维持独立文件，将来若包成 Skill 的参考文档可以直接搬，但不承载切换逻辑。
+
+来源：<https://code.claude.com/docs/zh-CN/plugins/components>
+
+### 8.5 钩子的信任面：把需要信任的东西缩到最小
+
+钩子是宿主以当前用户身份直接拉起的外部进程，不走模型工具调用那层确认与沙箱——装一个钩子，实质是让一段代码在这台机器上随每次提问长期执行。Claude Code 把这类命令交给用户自行审查；Codex 更进一步，非托管钩子须先审查再信任，信任按当前内容哈希记录，钩子有增改就回到待审查。
+
+ECP 的回应是把需要信任的东西缩到最小：钩子与安装器都是纯标准库单文件，装前可整份读完；安装器只写 `<config>/ecp-mode/**`、`commands/{keyan,richang}.md` 与 `settings.json` 里 `hooks.UserPromptSubmit` 的一条，不碰 `MEMORY.md` 与程序目录；默认拒绝覆盖不含 `ECP_MODE_SWITCH` 标记的同名命令（确需覆盖得显式 `--force`，先备份再写）；`--dry-run` 只列计划不落盘；先探测 `--python` 可运行再动手；自检在写 `settings.json` 之前用临时状态目录跑完，失败则回滚已复制的 5 个文件、`settings.json` 保持原样；钩子运行期任何异常都 fail-open 为日常模式，故障上限是"科研模式暂时没生效"。
+
+来源：<https://code.claude.com/docs/zh-CN/hooks>、<https://developers.openai.com/codex/hooks>

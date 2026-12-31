@@ -7,7 +7,7 @@
 | 宿主 | WorkBuddy 桌面版 **5.13.2**（Windows，Electron；核心 CLI 位于 `resources/app.asar.unpacked/cli/`） |
 | 会话运行时 | **Library Runtime**（桌面主聊天进程日志：`[LibraryRuntime] library bootstrap … dispatch skipped`） |
 | 插件版本 | ECP Mode v1.1.0（经典双通道） |
-| Python | 3.14（安装器与钩子仅依赖标准库，CI 覆盖 3.9–3.14） |
+| Python | 3.14（安装器与钩子仅依赖标准库，CI 覆盖 3.9 / 3.13 / 3.14） |
 | 验证日期 | 2026-12-31 |
 
 > 兼容性结论来自对该版本引擎源码的只读核查与真机验证；WorkBuddy 更新后内部实现可能变化，请以 `python scripts/install.py status` 与 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) 的自检步骤复核。
@@ -29,7 +29,7 @@
 - 引擎的 `HookManager` 通过 `settings.json` 的 `hooks` 键读取用户级钩子；文件变更会使缓存代数失效。
 - `UserPromptSubmit` 在 `SessionManager.addHistory` 阶段执行，**早于** `handleCommands` 命令模板展开。
 - 钩子返回的 `hookSpecificOutput.additionalContext` 会被包装成 `<system-reminder data-role="hook">…</system-reminder>` 放在模型输入的**最后一条提醒位**。
-- `timeout` 单位为毫秒（实测日志 `timed out after ${ms}ms`）；本项目使用 `5000`。
+- `timeout` 配置项的**单位是秒**（官方 Hooks 文档：默认 60 秒；实测 5.13.2 把 settings 里的值乘以 1000 转为毫秒，`timeout=5000` 对应日志 `timeout=5000000ms`）。本项目安装器写 `"timeout": 10`（10 秒；钩子单次耗时约几十毫秒，异常时宿主可及时终止，且钩子所有分支 fail-open）。旧版安装器写的 `5000` 等于 5000 秒（形同无超时），重新 `install` 即会替换为 `10`。
 - 若钩子输出 `{}`，会被当成普通 stdout 字符串 `"{}"` 注入上下文；无注入时必须输出 `{"hookSpecificOutput": {}, "suppressOutput": true}`。
 - 钩子异常/非零退出可能导致宿主拦截消息；本项目所有分支均 `exit 0`、stderr 为空，异常时输出空 payload。
 
@@ -59,7 +59,7 @@
 | WorkBuddy 版本差异 | 内部钩子协议/命令扫描目录可能随版本调整；若升级后失效，请对照 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) 检查 `/` 菜单与 `hook_debug.log` |
 | 钩子无法强制改模型工具集 | 只能通过注入准则约束行为；无法替换宿主系统提示或工具白名单 |
 | 模式状态按 `session_id` 存储 | 若宿主在某场景下不传 `session_id`，会归入 `default` 会话；正常桌面会话均带 session id |
-| 每轮注入占少量上下文 | 科研后续轮为约 300 字精简锚点；切换轮与每 12 轮注入完整准则（约 3,800 字符） |
+| 每轮注入占少量上下文 | 科研后续轮为约 420 字精简锚点；切换轮与每 12 轮注入完整准则（约 4,100 字符） |
 | 中文别名仅精确短语 | 例如整句“进入科研模式”或“切回日常模式：任务…”；正文里提到“科研模式”不会误触 |
 
 ---

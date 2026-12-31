@@ -221,6 +221,16 @@ class TestResearchLoop(HookTestBase):
         out_a = self.run_hook({"session_id": "sA", "prompt": "继续"})
         self.assertIn("科研模式", self.ctx(out_a))
 
+    def test_anchored_research_marker_wins_over_prose_daily_marker(self):
+        prompt = (
+            "<command-message>keyan</command-message> <command-name>/keyan</command-name>\n"
+            "[ECP_MODE_SWITCH:RESEARCH]\n"
+            "用户附带任务：请解释为什么 [ECP_MODE_SWITCH:DAILY] 标记不会把科研模式切回日常\n"
+        )
+        out = self.run_hook({"session_id": "sMix", "prompt": prompt})
+        self.assertIn("已切入科研模式", self.ctx(out))
+        self.assertEqual(self.state("sMix")["mode"], "research")
+
     def test_richang_switch_injects_reset_context_then_daily_passthrough(self):
         self.run_hook({"session_id": "sA", "prompt": "/keyan"})
         out = self.run_hook({"session_id": "sA", "prompt": "/richang"})
@@ -308,6 +318,33 @@ class TestStateLifecycle(HookTestBase):
         out = self.run_hook({"session_id": "s_legacy", "prompt": "继续分析"})
         self.assertIn("周期性重注入", self.ctx(out))
         self.assert_state("s_legacy", "research", 12)
+
+    def test_prune_keeps_recent_tmp_files_even_with_zero_ttl(self):
+        state_dir = Path(self.state_dir)
+        recent_tmp = state_dir / ".tmp-s_x-123.json"
+        recent_tmp.write_text("{}", encoding="utf-8")
+        self._age(recent_tmp, 600)  # 10 minutes old
+        self.run_hook(
+            {"session_id": "s_zero", "prompt": "/keyan"},
+            extra_env={"ECP_MODE_STATE_TTL_DAYS": "0"},
+        )
+        self.assertTrue(recent_tmp.exists(), "TTL sweep must skip dot-files; tmp files are only pruned after 1h")
+
+    def test_periodic_reinjection_also_prunes_idle_states(self):
+        state_dir = Path(self.state_dir)
+        periodic = state_dir / "s_periodic.json"
+        # Legacy layout (no v / updated_at): must stay readable and be upgraded on write.
+        periodic.write_text(json.dumps({"mode": "research", "turns": 11}), encoding="utf-8")
+        idle = state_dir / "s_idle.json"
+        idle.write_text(json.dumps({"mode": "research", "turns": 3}), encoding="utf-8")
+        self._age(idle, 40 * 86400)
+
+        out = self.run_hook({"session_id": "s_periodic", "prompt": "继续"})
+
+        self.assertIn("周期性重注入", self.ctx(out))
+        self.assertFalse(idle.exists(), "periodic re-injection turn must prune idle session states")
+        self.assertTrue(periodic.exists(), "the current session state must never be pruned")
+        self.assert_state("s_periodic", "research", 12)
 
 
 if __name__ == "__main__":
