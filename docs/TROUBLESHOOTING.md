@@ -109,3 +109,13 @@ python -X utf8 -B scripts/install.py status
 - **`refusing to overwrite non-ECP command file(s) ...`**：`commands/keyan.md` 或 `commands/richang.md` 已存在，且不含 `[ECP_MODE_SWITCH:` 托管标记、内容也不同于仓库模板，被判定为你自有的命令。此时安装器不写任何文件（返回码 1；`--dry-run` 同样拒绝）。确需用 ECP 版本替换，请先自行备份，再重跑 `install --force`（会先备份到 `ecp-mode/backups/commands/` 再覆盖）。
 - **`is not a usable Python 3.9+ interpreter` / `Python interpreter not found`**：`--python` 指向的文件不存在，或不是能运行的 Python 3.9+（探针 `-c` 执行失败、超时或版本过低）。用 `install --workbuddy-home <目录> --python "<完整解释器路径>"` 重装；相对路径与 `~` 会先被规范化为绝对路径，再写入钩子命令与安装清单。
 - **`installed hook failed self-check ... rolled back` / `failed while writing settings.json/install-manifest.json ... rolled back`**：安装器已把本次复制的 5 个文件恢复为安装前内容、把 `settings.json` 恢复原状，没有注册坏钩子，也不会留下 `.ecp-tmp-*` 临时文件；按报错修好原因（例如解释器不可执行、`install-manifest.json` 位置被同名目录占用）后重试即可。`ecp-mode/backups/` 下已生成的备份会保留。
+
+## 12. `/keyan联网…` 连写参数、模式未切或残留 `$ARGUMENTS`（v1.2.0 起）
+
+- **现象 A**：输入 `/keyan联网找一道题`（命令与中文任务之间无空格），发现回复没有按科研模式走，或模型去搜索“keyan联网”。
+  - **原因**：WorkBuddy 模板展开只认 `/keyan` 或 `/keyan `（半角空格）。v1.1.x 的钩子用分隔符切首词，把 `/keyan联网…` 整串当成未知命令漏切，于是模板没展开、钩子也没注入。
+  - **v1.2.0 行为**：钩子直接识别紧贴中文参数，写入 `research` 状态并注入完整准则 + `<task_from_command>` 参数块，模型直接处理“联网找一道题”部分。**升级方式**：在仓库目录重跑 `python -X utf8 -B scripts/install.py install` 即可替换钩子与两个命令模板（无需改 `settings.json` 结构，但需新开会话确保旧上下文不再残留矛盾指令）。
+- **现象 B**：单独输入 `/keyan`，模型提到正文末尾有 `$ARGUMENTS`。
+  - **原因**：宿主空参数时不替换模板中的 `$ARGUMENTS` 占位符。v1.2.0 模板已注明该字面量一律忽略，钩子也不会把它当成附带任务。
+- **如何快速自检当前生效的是新版钩子**：
+  - 在隔离临时状态目录运行（避免污染真实会话状态）：设置环境变量 `ECP_MODE_STATE_DIR=<临时目录>` 后向 `hooks/ecp_mode_hook.py` 传入 JSON `{"session_id":"test","prompt":"<user_query>/keyan联网测试</user_query>"}`，stdout 的 `additionalContext` 应包含 `<task_from_command>` 与“联网测试”。

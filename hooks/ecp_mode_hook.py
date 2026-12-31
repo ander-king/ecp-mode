@@ -6,8 +6,11 @@ Contract (do not break):
 - Pure Python standard library only (fast startup, no third-party dependency).
 - stdout is pure ASCII JSON (Chinese is \\uXXXX-escaped) so any Windows pipe code page works.
 - Only per-session tiny JSON files are written under the state directory (atomic replace).
-- Works whether the host passes the raw prompt (`/keyan`), a wrapped `<user_query>` block,
-  or an expanded markdown command template containing `[ECP_MODE_SWITCH:RESEARCH]`.
+- Works whether the host passes the raw prompt (`/keyan`, or tight Chinese `/keyan联网…`), a wrapped
+  `<user_query>` block, or an expanded markdown command template containing `[ECP_MODE_SWITCH:RESEARCH]`.
+- Note: the host expands a custom command template only for `name` or `name + " "` (ASCII space).
+  For `/keyan联网…` the template is NOT expanded, so the hook extracts the attached task itself
+  and injects it in `<task_from_command>`; templates carry conditional hook fallback wording.
 - Tolerates common single-letter typos such as `/keyang` / `/richan`, and a few explicit
   Chinese switch phrases, without matching ordinary sentences that merely mention the mode.
 """
@@ -97,7 +100,8 @@ def append_debug(sid: str, raw_prompt: str, user_text: str, decision: str) -> No
         d = state_dir()
         d.mkdir(parents=True, exist_ok=True)
         lp = d / "hook_debug.log"
-        first_token = user_text.split(None, 1)[0][:32] if user_text.startswith("/") else ""
+        m_ascii_cmd = re.match(r"^/[A-Za-z-]{1,24}", user_text) if user_text.startswith("/") else None
+        first_token = m_ascii_cmd.group(0) if m_ascii_cmd else ""
         record = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "sid": sid[:16],
@@ -218,34 +222,91 @@ def extract_user_text(raw_prompt: str) -> str:
     return cleaned or s.strip()
 
 
-def match_switch_cmd(user_text: str, command_names) -> bool:
-    """Match exact command or command + separator + args; tolerate one-char adjacent typos."""
+def _clean_task_args(raw: str) -> str:
+    s = (raw or "").strip("".join(COMMAND_SEPARATORS))
+    s = "".join(ch for ch in s if ch in ("\n", "\t") or ord(ch) >= 32).strip()
+    if not s or s == "$ARGUMENTS":
+        return ""
+    return s[:2000]
+
+
+def parse_switch_command(user_text: str, command_names):
+    """Return (matched_name, attached_args) when user_text is a switch command, else None.
+
+    Boundary policy (v1.2.0):
+    - Exact `/name` or `/name` + separator (` `, `：`, `，`, `。`, full-width space, etc.).
+    - Tight non-ASCII args (`/keyan联网…`, `/richang收尾`, `/keyan好`): treated as attached
+      command arguments, never as a spelling typo. The host's `isCommand` only expands
+      templates for `name` / `name + " "`, so the hook itself must supply these args.
+    - ASCII contiguous tail: a single extra ASCII letter/digit token is tolerated as a
+      typo (`/keyang`, `/keyang 建模`); longer tails (`/keyanadd`, `/keyanxy`) are rejected.
+    - `/keyan/foo` and `/keyan,hi` are rejected.
+    - One dropped trailing letter for names with >=6 letters (`/richan`, `/richan 继续`).
+    """
     s = (user_text or "").strip()
     if not s.startswith("/"):
-        return False
+        return None
+    s_low = s.lower()
+    for name in sorted(command_names, key=len, reverse=True):
+        nl = name.lower()
+        if s_low == nl:
+            return name, ""
+        if not s_low.startswith(nl):
+            continue
+        rest = s[len(nl):]
+        ch = rest[0]
+        if ch in COMMAND_SEPARATORS:
+            return name, _clean_task_args(rest)
+        if ch in ("/", "\\"):
+            continue
+        if not ch.isascii():
+            return name, _clean_task_args(rest)
+        token = _COMMAND_SEP_SPLIT_RE.split(rest, maxsplit=1)[0]
+        if len(token) == 1 and token.isascii() and token.isalnum():
+            return name, _clean_task_args(rest[len(token):])
+
     first = _COMMAND_SEP_SPLIT_RE.split(s, maxsplit=1)[0].lower()
     if len(first) <= 1:
-        return False
-    # Must be followed by end, whitespace (incl. full-width/NBSP), a colon, or
-    # common Chinese punctuation to avoid matching prose like "/keynotes are".
-    tail = s[len(first):len(first) + 1]
-    if tail and tail not in COMMAND_SEPARATORS:
-        return False
-    for name in command_names:
+        return None
+    for name in sorted(command_names, key=len, reverse=True):
         nl = name.lower()
-        if first == nl:
-            return True
-        # One trailing extra ASCII letter/digit: /keyang -> /keyan, /richanga -> /richang.
-        # Non-ASCII trailing characters (e.g. "/keyan好" or punctuation) are not typos.
-        if len(first) == len(nl) + 1 and first.startswith(nl):
-            extra = first[len(nl):]
-            if extra.isascii() and extra.isalnum():
-                return True
-        # One dropped letter for names with at least 6 letters (slash excluded): /richan -> /richang
-        # (len(nl) counts the leading slash, so >= 7 means >= 6 letters: /keya and /dail do not match.)
         if len(nl) >= 7 and len(first) == len(nl) - 1 and nl.startswith(first):
-            return True
-    return False
+            return name, _clean_task_args(s[len(first):])
+    return None
+
+
+def match_switch_cmd(user_text: str, command_names) -> bool:
+    """True iff parse_switch_command matches (backward-compatible boolean wrapper)."""
+    return parse_switch_command(user_text, command_names) is not None
+
+
+def extract_command_args(prompt: str, user_text: str, command_names) -> str:
+    """Extract the user's real task attached to a switch command.
+
+    Priority:
+    1. `<command-args>` immediately following `<command-name>` on the command header
+       (engine `buildCommandContextTags` puts it on line 1). Never scan body prose for
+       `<command-args>` examples, which would mistake documentation strings for args.
+    2. Raw slash command prefix in `user_text` (covers `/keyan联网…` unexpanded inputs).
+
+    Never mistakes template body text or an unrendered `$ARGUMENTS` literal for args.
+    """
+    m_cmd = re.search(
+        r"<command-name>\s*([^<\s]+)\s*</command-name>([ \t]*<command-args>([\s\S]*?)</command-args>)?",
+        prompt or "",
+    )
+    if m_cmd:
+        tag_cmd = m_cmd.group(1).lower()
+        known = {c.lower() for c in command_names}
+        if tag_cmd in known and m_cmd.group(2):
+            return _clean_task_args(m_cmd.group(3) or "")
+        return ""
+    s = (user_text or "").strip()
+    if s.startswith("/"):
+        parsed = parse_switch_command(s, command_names)
+        if parsed is not None:
+            return parsed[1]
+    return ""
 
 
 def is_chinese_alias_switch(user_text: str, aliases) -> bool:
@@ -265,20 +326,35 @@ def build_compact_anchor() -> str:
         "反套模板、关键数字脚本实算、不编造文献或 DOI；"
         "跨域仅在基线结构性受阻时触发且每轮最多 1 个子代理并做破裂点与小实验止损；"
         "多步处理优先写成一个 Python 脚本一次跑完；长任务把关键数值、阶段结论与待办落盘成进度工件，压缩或中断后先读回；关键结论做反方自检并复跑验证；正式图调用现成成图能力并亲眼看图；"
-        "轻任务直接短答不套科研重流程；只在价值取舍、重大歧义、超域外推风险、安全合规 4 类边界给选项找人拍板。"
+        "轻任务直接短答不套科研重流程；本地SOP/rules_lock高于外部Skill流程、按需自主用Skill只取局部方法；只在价值取舍、重大歧义、超域外推风险、安全合规 4 类边界给选项找人拍板。"
         "若上下文压缩后完整准则已不可见，先用 Read 读取 " + core_path + " 恢复全文。</current_mode>"
     )
 
 
-def build_research_switch_context() -> str:
+def build_research_switch_context(task_args: str = "") -> str:
     core = load_core_text() or build_compact_anchor()
+    clean_args = _clean_task_args(task_args)
+    task_block = ("<task_from_command>\n" + clean_args + "\n</task_from_command>\n") if clean_args else ""
     return (
         "<current_mode>【系统模式切换确认：本会话已切入科研模式（ECP）】"
         "该切换由系统钩子直接生效并记录状态，以下准则自本轮起生效，直至用户切回日常。"
         "严禁去搜索 '/keyan' 或用户输入的任何斜杠变体本身（不要调用搜索类工具查找命令名）；"
-        "若用户除切换外还附带了具体任务/想法，立即按下列科研模式准则处理该任务；"
-        "若只是单独切换模式，只简短回复“已进入科研模式（ECP），直接发送你的任务或不成熟的想法即可”。\n"
-        + core + "\n</current_mode>"
+        "若原文仍保留 '/keyan联网…' 连写命令字样或模板尾部残留 $ARGUMENTS 字面量，一律忽略它们，"
+        "只把 task_from_command 标签（若本轮提供）当作用户附带任务；有任务时立即按下列科研模式准则处理该任务，"
+        "未提供附带任务且无其他任务内容时只简短回复“已进入科研模式（ECP），直接发送你的任务或不成熟的想法即可”。\n"
+        + task_block + core + "\n</current_mode>"
+    )
+
+
+def build_daily_switch_context(task_args: str = "") -> str:
+    clean_args = _clean_task_args(task_args)
+    if not clean_args:
+        return DAILY_SWITCH_CONTEXT
+    return (
+        "<current_mode>【系统模式切换确认：已切回日常模式】本会话模式已由钩子重置为【日常模式】，"
+        "此前历史中的 ECP 科研模式规则即刻失效，恢复用户原有的全部全局规则与流程。"
+        "严禁搜索 /richang 或任何文件来查找该命令。忽略原文残留的 '/richang…' 命令前缀与 $ARGUMENTS 字面量，"
+        "立即按日常规则处理以下附带任务：\n<task_from_command>\n" + clean_args + "\n</task_from_command>\n</current_mode>"
     )
 
 
@@ -407,14 +483,16 @@ def main() -> None:
         prune_state_dir(sid)
         write_state(sid, {"mode": "daily", "turns": 0})
         append_debug(sid, prompt, user_text, "switch_daily")
-        emit({"hookSpecificOutput": {"additionalContext": DAILY_SWITCH_CONTEXT}, "suppressOutput": True})
+        task_args = extract_command_args(prompt, user_text, DAILY_COMMANDS)
+        emit({"hookSpecificOutput": {"additionalContext": build_daily_switch_context(task_args)}, "suppressOutput": True})
         return
 
     if is_research_switch:
         prune_state_dir(sid)
         write_state(sid, {"mode": "research", "turns": 0})
         append_debug(sid, prompt, user_text, "switch_research")
-        emit({"hookSpecificOutput": {"additionalContext": build_research_switch_context()}, "suppressOutput": True})
+        task_args = extract_command_args(prompt, user_text, RESEARCH_COMMANDS)
+        emit({"hookSpecificOutput": {"additionalContext": build_research_switch_context(task_args)}, "suppressOutput": True})
         return
 
     if mode == "research":

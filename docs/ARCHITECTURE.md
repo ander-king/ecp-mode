@@ -68,7 +68,7 @@ flowchart TB
 - 含 `<command-name>` / `<command-message>` 标签的展开命令模板：只认**行首锚定**的标记行，按出现位置取最早的；
 - 无命令标签的裸模板：只认**首个非空正文行**（允许前置 YAML frontmatter 或单个 `<user_query>` 包裹）就是标记行的情况；
 - 正文中、代码块中引用的 `[ECP_MODE_SWITCH:*]` 一律忽略，不会翻转当前模式或把科研会话切回日常；无标记命中时仍回退到命令名 / 中文别名匹配；
-- 命令分隔符兼容 ASCII 空白、`:`、`：`、全角空格、NBSP 与常见中文标点（`，。；！？、`）；单字符拼写容错仅对 ASCII 字母数字生效（`/keyan好` 不误触，`/keyang` 仍容错）。
+- 命令分隔符兼容 ASCII 空白、`:`、`：`、全角空格、NBSP 与常见中文标点（`，。；！？、`）；单字符拼写容错仅对 ASCII 字母数字生效（`/keyang` 仍容错，`/keyanadd` 不误触）。**v1.2.0 起行为变更**：命令名后紧贴非 ASCII 汉字（如 `/keyan好`、`/keyan联网…`）视为「命令 + 紧贴中文参数」并切换，参数由钩子显式注入 `<task_from_command>`，不再按拼写容错规则拒绝。
 
 这样无论宿主/模型怎样包装或命令模板是否已经展开，**模式切换都不依赖模板展开成功**；钩子识别到切换后自己会把完整准则注入，并在上下文中明确写「严禁搜索 /keyan 或任何斜杠变体」。
 
@@ -216,3 +216,18 @@ Claude Code 插件文档写明 Commands 是较旧的格式、新工作建议写�
 ECP 的回应是把需要信任的东西缩到最小：钩子与安装器都是纯标准库单文件，装前可整份读完；安装器只写 `<config>/ecp-mode/**`、`commands/{keyan,richang}.md` 与 `settings.json` 里 `hooks.UserPromptSubmit` 的一条，不碰 `MEMORY.md` 与程序目录；默认拒绝覆盖不含 `ECP_MODE_SWITCH` 标记的同名命令（确需覆盖得显式 `--force`，先备份再写）；`--dry-run` 只列计划不落盘；先探测 `--python` 可运行再动手；自检在写 `settings.json` 之前用临时状态目录跑完，失败则回滚已复制的 5 个文件、`settings.json` 保持原样；钩子运行期任何异常都 fail-open 为日常模式，故障上限是"科研模式暂时没生效"。
 
 来源：<https://code.claude.com/docs/zh-CN/hooks>、<https://developers.openai.com/codex/hooks>
+
+### 8.5 命令解析与模板展开的一致性边界（v1.2.0 源码核实）
+
+针对真实会话事故“输入 `/keyan联网…` 后模式未切换、模型拿命令名去搜索”，对照 WorkBuddy 5.13.2 CLI 引擎源码核实了两个底层事实：
+
+1. **宿主自定义命令展开 `isCommand` 只认精确名或紧跟半角空格**：
+   - 源码逻辑为 `n === i.name || n.startsWith(i.name + " ")`。因此 `/keyan` 或 `/keyan 建模` 会展开 `commands/keyan.md`；而 `/keyan联网…`、`/keyan，帮我建模`、全角空格 `/keyan　建模` **不会展开模板**，原始文本直接进模型上下文。
+   - 这解释了为何只改钩子或只改模板都会“两张皮”：只改模板，连写输入根本不走模板；只让钩子切模式但不在注入里带上参数，模型看到的仍是带斜杠命令前缀的原始输入。
+2. **宿主参数替换 `replaceParameters` 在空参数时原样返回模板**：
+   - 当参数列表为空时函数提前返回，模板中的 `$ARGUMENTS` 不被替换，模型会在展开消息末尾看到字面量 `$ARGUMENTS`（已在真实会话落盘 JSONL 中证实）。
+
+**v1.2.0 双通道一致设计**：
+
+- **钩子侧（自足权威）**：`parse_switch_command` 识别精确、分隔符、单字母容错及紧贴非 ASCII 参数四种形式，返回 `(命令名, 参数)`；`extract_command_args` 只从 `<command-name>` 后紧邻的首行 `<command-args>`（而非正文里的示例字符串）或原始斜杠前缀提取真实任务，忽略 `$ARGUMENTS` 字面量。只要钩子判定切换，注入的 `<current_mode>` 就包含完整准则（或日常重置声明）与 `<task_from_command>`（若有参数），明确指示模型忽略残留的 `/keyan…` 前缀直接处理任务——因此**无论宿主是否展开模板，最终状态与任务都一致**。
+- **模板侧（条件式诚实兜底）**：`commands/keyan.md` / `commands/richang.md` 改为两分支：有钩子 `<current_mode>` 注入则听钩子；无钩子注入则不谎称“钩子已注入准则”，`/keyan` 模板指示先 Read `~/.workbuddy/ecp-mode/core/ecp-research-core.md` 恢复全文，`/richang` 模板明确从本轮起停止 ECP 准则并如实告知未收到钩子确认。

@@ -15,7 +15,7 @@ Elastic Cognition Prompt · 确定性钩子注入 · 不改系统提示词 · �
 [![License](https://img.shields.io/badge/License-MIT-FBBF24.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.9%20%7C%203.13%20%7C%203.14-3776AB.svg)](docs/COMPATIBILITY.md)
 [![WorkBuddy](https://img.shields.io/badge/WorkBuddy-5.13.2%20desktop-2F6FED.svg)](docs/COMPATIBILITY.md)
-[![Tests](https://img.shields.io/badge/tests-128%20passing-2ED3C6.svg)](CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-136%20passing-2ED3C6.svg)](CHANGELOG.md)
 [![PRs](https://img.shields.io/badge/PRs-welcome-F472B6.svg)](CONTRIBUTING.md)
 
 <sub>中文为主 · <a href="#english">English summary</a> below</sub>
@@ -31,7 +31,7 @@ Elastic Cognition Prompt · 确定性钩子注入 · 不改系统提示词 · �
 
 | 🧠 两种模式，一个开关 | 🛡️ 硬底线极紧，软支架极松 | ⚙️ 工程级交付，不是提示词合集 |
 |---|---|---|
-| `/keyan` 注入完整科研准则并逐轮保持；`/richang` 立即恢复日常。**日常模式零注入、零干扰**，不拖慢、不“改造”你的其他对话。 | 五条硬底线永不让步：**反幻觉、来源与置信度解耦、数字可复算、环境与安全、证据缺口诚实**；其余条款都是可质疑的软支架，允许模型用证据推翻。 | 纯 Python 标准库单文件钩子，永不拦截消息、任何异常 fail-open；安装器事务化（先校验 / 可预演 / 失败回滚 / 自动备份）；128 个测试 × 3 个 Python 版本 × 2 个系统。 |
+| `/keyan` 注入完整科研准则并逐轮保持；`/richang` 立即恢复日常。**日常模式零注入、零干扰**，不拖慢、不“改造”你的其他对话。 | 五条硬底线永不让步：**反幻觉、来源与置信度解耦、数字可复算、环境与安全、证据缺口诚实**；其余条款都是可质疑的软支架，允许模型用证据推翻。 | 纯 Python 标准库单文件钩子，永不拦截消息、任何异常 fail-open；安装器事务化（先校验 / 可预演 / 失败回滚 / 自动备份）；136 个测试 × 3 个 Python 版本 × 2 个系统。 |
 
 ## 🎬 它怎么工作
 
@@ -41,7 +41,7 @@ Elastic Cognition Prompt · 确定性钩子注入 · 不改系统提示词 · �
 
 - **不改系统提示词、不换工具集**：模式准则只通过 `UserPromptSubmit` 钩子的 `additionalContext` 以消息级系统提醒注入，对齐「提示缓存优先」的工程实践。
 - **不靠模型记性**：科研模式每一轮自动注入约 420 字精简锚点，每 12 轮重注入完整准则，上下文压缩或长对话也不易忘。
-- **不依赖模板展开**：直接敲 `/keyan`、展开后的命令模板、中文“进入科研模式”都能识别；正文或代码块里引用的 `[ECP_MODE_SWITCH:*]` 不会误触发。
+- **不依赖模板展开**：直接敲 `/keyan`、紧贴中文参数连写 `/keyan联网…`、展开后的命令模板、中文“进入科研模式”都能识别；正文或代码块里引用的 `[ECP_MODE_SWITCH:*]` 不会误触发。
 
 ## 🚀 30 秒安装
 
@@ -67,13 +67,23 @@ python -X utf8 -B scripts/install.py uninstall            # 卸载并归档，�
 |---|---|
 | 普通消息（默认） | 日常模式：钩子原样放行，**不注入、不改写、不写状态** |
 | `/keyan` 或 `/keyan 只有 7 组均值数据想预测去除率` | 切入科研模式；带任务时立即按 ECP 准则开始推进 |
+| `/keyan联网找一道题`、`/richang收尾`（无空格连写中文参数） | 钩子直接识别紧贴参数、切换模式并把后续内容作为任务立即执行（宿主模板本身只对 `/keyan ` 半角空格展开，钩子会补全这一断层） |
 | `/keyan` 之后继续聊 | 每轮自动带上精简锚点，按 ECP 准则持续工作 |
 | `/richang` | 立即切回日常模式，历史 ECP 规则失效，恢复你的全局规则 |
 | 中文“进入科研模式” / “切回日常模式” | 等价切换，同样生效 |
-| `/keyang`、`/richan` | 手滑容错；`/keya`、`/keyan好` 这类不会误触发 |
+| `/keyang`、`/richan` | 手滑容错；`/keya`、`/keyanadd`、`/keyan/foo` 不会误触发（注意：`/keyan好` 这类紧贴汉字从 v1.2.0 起视为命令 + 参数 `好` 而切换） |
 | `/keyan，帮我建模`、`/richang。` | 支持中文标点分隔 |
 
 科研模式做什么：**自动理解意图去偏 → 反套模板选方法 → 按需触发跨域/前沿检索（H1–H4）→ 写脚本实跑 → 验证与不确定性分级 → 成图并亲眼看图 → 收敛一条主线**。只在 4 类边界请人拍板：价值取舍、重大歧义、超域外推、安全合规。
+
+### 科研模式下使用其他 Skill 的规则（本地 SOP 优先、自主按时机选用）
+
+ECP 自己刻意做成「命令模板 + 钩子」而不是 Skill（模式切换必须确定性）；但在科研模式内，**模型如何使用本机已安装的其他 Skill** 遵循下面四条：
+
+1. **本地文件夹规则 / 项目 SOP 优先级永远高于外部 Skill**：进入带有本地 SOP、工程契约或规则锁的项目（例如数模资产库的 `init_project` → `rules_lock.json` → `orchestrator`/`verify_release` 体系）时，先走本地工程流程。外部 Skill（例如 MM-Agent 的 `mathematical-modeling`）自带的工作区初始化（如 `mmagent_workspace.py init`）、目录模板和交付清单**不得顶替**本地初始化、目录结构或 `manifest` 交付要求。
+2. **自主按时机加载，不等用户提醒，也不做开局检索仪式**：开局先读项目本地 SOP；在具体环节遇到匹配信号时模型自主判断使用——例如特殊数据清洗、陌生机理方法选型、特定求解器 API/报错调试、因果/计量/统计证伪、正式科研成图（如 `academic-figures`）、英文润色/排版、文献 DOI 核验。不需要用户催“电脑上有 skill 去用”，也不需要在开局为了用 Skill 而先用 Skill。
+3. **只取局部方法，产物回到证据链验收**：读 `SKILL.md` 只抽取方法机制、库参数、避坑点或调用命令；凡其流程条款与本地 SOP 冲突，一律忽略。Skill 产出的代码、数值、图、文献仍须经实跑测试、第二路径复核、DOI 核验与 ViewImage 亲眼看图，不得因为“是某 Skill 输出的”就免检。
+4. **子代理显式传导 + 候选工具（若本机具备）**：主会话加载过的 Skill 不会自动进入已派出的子代理上下文，派发时必须写明 `SKILL.md` 绝对路径与允许取用的局部范围。若本机数模资产库已安装 v2.2.0+ 的 `contest_lib/skill_router.py`，模型可用它的离线 `query` 检索本机候选 Skill、`refresh` 在本机新装/更新 Skill 后刷新索引，并用 `audit-candidate` 对 GitHub 下载到隔离目录的新候选做只读静态安全审计（不执行其代码；详细引入 SOP 见数模资产库规范文档）。该工具不是 ECP 运行依赖，没有时 ECP 照常工作。
 
 ## 🧠 ECP 是什么
 
@@ -92,7 +102,7 @@ ECP（Elastic Cognition Prompt，弹性认知提示）是一套「硬底线极�
 | 维度 | 结果 |
 |---|---|
 | 早期小样本盲评（n=1/格，方向性证据） | ECP 组 **52.83 / 60** vs 裸提示词基线 **46.67 / 60**（3 道全新题型、独立盲评） |
-| 自动化测试 | **128 tests**，Python **3.9 / 3.13 / 3.14**，Ubuntu + Windows，6 个 CI 矩阵任务全绿 |
+| 自动化测试 | **136 tests**，Python **3.9 / 3.13 / 3.14**，Ubuntu + Windows，6 个 CI 矩阵任务全绿 |
 | 端到端验证 | 临时配置目录实测 install → status → hook 切换/继承/重置/日常放行 → 冲突保护 → uninstall 全通过 |
 | 工程护栏 | 状态生命周期清理、解释器探针与路径规范化、自检前移与回滚、`--force` 冲突保护、跨文件契约与版本一致性测试 |
 
@@ -123,7 +133,7 @@ ecp-mode/
 ├── tools/verify_doi.py            # Crossref / OpenAlex DOI 核验与前沿检索
 ├── plugins/ecp-mode/              # 实验性 Host Mod 适配器（Mod-capable 宿主）
 ├── prompts/                       # 独立提示词资产（主提示词 / 精简版 / 模块 / 子代理）
-├── tests/                         # 128 个 unittest（零第三方依赖）
+├── tests/                         # 136 个 unittest（零第三方依赖）
 ├── docs/                          # 安装、架构、兼容性、排障、框架背景、设计素材
 └── .github/workflows/ci.yml
 ```
@@ -157,7 +167,7 @@ ecp-mode/
 <summary><b>展开查看开发、测试与发版命令</b></summary>
 
 ```bash
-python -X utf8 -B -m unittest discover -s tests   # 128 tests，约 60–90 秒
+python -X utf8 -B -m unittest discover -s tests   # 136 tests，约 60–90 秒
 python -X utf8 -B scripts/sync_core.py --check     # core 与 Mod 适配器同步校验
 python -X utf8 -B scripts/bump_version.py --check  # 版本记录一致性校验
 
@@ -198,7 +208,7 @@ python scripts/bump_version.py 1.1.0
 
 - **Deterministic, cache-safe injection**: mode rules ride as message-level `additionalContext` reminders; system prompts and tool sets are never rewritten.
 - **Compaction-resilient**: a compact ~420-char anchor is injected every research turn and the full playbook is re-injected every 12 turns.
-- **Engineering-grade**: single-file stdlib-only hook (always exits 0, fail-open, ASCII-only JSON), transactional installer (probe, dry-run, rollback, backups, conflict protection), 128 unittests across Python 3.9/3.13/3.14 on Ubuntu & Windows.
+- **Engineering-grade**: single-file stdlib-only hook (always exits 0, fail-open, ASCII-only JSON), transactional installer (probe, dry-run, rollback, backups, conflict protection), 136 unittests across Python 3.9/3.13/3.14 on Ubuntu & Windows.
 - **Honest evidence**: early small-sample blind evaluation 52.83 vs 46.67 (out of 60, single run per cell — directional only); no new blind score is claimed for v1.1 prompt updates.
 
 ```bash

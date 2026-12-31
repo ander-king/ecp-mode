@@ -197,10 +197,8 @@ class TestMatchSwitchCmd(HookUnitBase):
             "/ keyan",
             "/keyan,hi",
             "/keyan/foo",
-            # Non-ASCII trailing chars are not treated as single-letter typos.
-            "/keyan好",
+            # ASCII contiguous non-typo strings and subpath/comma forms are still rejected.
             "/keyanadd",
-            "/richang好",
             "请用 /keyan 进入科研模式",
             "我刚才输入了 /richang 测试",
             "keyan /richang",
@@ -596,6 +594,68 @@ class TestInjectionBudget(HookUnitBase):
         self.assertIsInstance(hook.DAILY_SWITCH_CONTEXT, str)
         self.assertLessEqual(len(hook.DAILY_SWITCH_CONTEXT), self.MAX_DAILY_CHARS)
         self.assertIn("失效", hook.DAILY_SWITCH_CONTEXT)
+
+
+class TestTightCJKAndCommandArgs(unittest.TestCase):
+    def test_tight_cjk_and_chinese_punct_switch_and_extract_args(self):
+        cases = [
+            ("/keyan联网找一道数模题，并完整的完成他", hook.RESEARCH_COMMANDS, "联网找一道数模题，并完整的完成他"),
+            ("/keyan好", hook.RESEARCH_COMMANDS, "好"),
+            ("/keyan（做优化）", hook.RESEARCH_COMMANDS, "（做优化）"),
+            ("/richang收尾整理", hook.DAILY_COMMANDS, "收尾整理"),
+            ("/richang好", hook.DAILY_COMMANDS, "好"),
+            ("/keyan，帮我建模", hook.RESEARCH_COMMANDS, "帮我建模"),
+            ("/keyan 带空格任务", hook.RESEARCH_COMMANDS, "带空格任务"),
+            ("/keyang 手滑带任务", hook.RESEARCH_COMMANDS, "手滑带任务"),
+            ("/richan 少字母", hook.DAILY_COMMANDS, "少字母"),
+        ]
+        for text, names, expected_args in cases:
+            with self.subTest(text=text):
+                parsed = hook.parse_switch_command(text, names)
+                self.assertIsNotNone(parsed)
+                self.assertEqual(parsed[1], expected_args)
+                self.assertTrue(hook.match_switch_cmd(text, names))
+                self.assertEqual(hook.extract_command_args("", text, names), expected_args)
+
+    def test_near_misses_still_rejected_and_no_cross_mode(self):
+        for text in ("/keyanadd", "/keyanxy", "/keyan/foo", "/keyan,hi", "/keynotes 介绍", "/keyang建模", "请用 /keyan联网"):
+            with self.subTest(text=text):
+                self.assertFalse(hook.match_switch_cmd(text, hook.RESEARCH_COMMANDS))
+                self.assertFalse(hook.match_switch_cmd(text, hook.DAILY_COMMANDS))
+        self.assertFalse(hook.match_switch_cmd("/keyan联网", hook.DAILY_COMMANDS))
+        self.assertFalse(hook.match_switch_cmd("/richang收尾", hook.RESEARCH_COMMANDS))
+
+    def test_extract_args_from_expanded_template_and_literal_arguments_immunity(self):
+        prompt_with_args = (
+            "<command-message>keyan</command-message> <command-name>/keyan</command-name> <command-args>做双目标规划</command-args>\n"
+            "[ECP_MODE_SWITCH:RESEARCH]\n正文……\n$ARGUMENTS"
+        )
+        self.assertEqual(hook.extract_command_args(prompt_with_args, prompt_with_args, hook.RESEARCH_COMMANDS), "做双目标规划")
+        prompt_no_args = (
+            "<command-message>keyan</command-message> <command-name>/keyan</command-name>\n"
+            "[ECP_MODE_SWITCH:RESEARCH]\n正文……\n$ARGUMENTS"
+        )
+        user_text = hook.extract_user_text(prompt_no_args)
+        self.assertEqual(hook.extract_command_args(prompt_no_args, user_text, hook.RESEARCH_COMMANDS), "")
+        self.assertEqual(hook.build_research_switch_context("联网查资料").count("<task_from_command>"), 1)
+        self.assertIn("联网查资料", hook.build_research_switch_context("联网查资料"))
+        self.assertNotIn("<task_from_command>", hook.build_research_switch_context(""))
+        self.assertIn("收尾", hook.build_daily_switch_context("收尾"))
+
+    def test_debug_cmd_field_does_not_leak_tight_cjk_task_body(self):
+        with tempfile.TemporaryDirectory() as td:
+            old = os.environ.get("ECP_MODE_STATE_DIR")
+            os.environ["ECP_MODE_STATE_DIR"] = td
+            try:
+                hook.append_debug("s_dbg", "/keyan秘密任务", "/keyan秘密任务", "switch_research")
+                log = (Path(td) / "hook_debug.log").read_text(encoding="utf-8")
+                self.assertIn('"cmd": "/keyan"', log)
+                self.assertNotIn("秘密任务", log)
+            finally:
+                if old is None:
+                    os.environ.pop("ECP_MODE_STATE_DIR", None)
+                else:
+                    os.environ["ECP_MODE_STATE_DIR"] = old
 
 
 if __name__ == "__main__":

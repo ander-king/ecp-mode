@@ -2,6 +2,33 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-12-31
+
+修复斜杠命令紧贴中文参数的钩子/模板解析断层，并写入「本地 SOP 优先、Skill 自主按时机选用」准则与使用文档。
+
+### 修复
+
+- **`/keyan` 连写中文参数时钩子漏切、模型拿命令去搜索（本场真实事故根因）**：
+  - 引擎源码核实：宿主 `isCommand` 仅匹配 `n === name || n.startsWith(name + " ")`，因此 `/keyan联网…`、`/keyan，…`、全角空格均**不会展开 Markdown 模板**；v1.1.0 钩子 `match_switch_cmd` 用分隔符切首词，把 `/keyan联网…` 整串当未知命令漏切，造成“未切模式 + 模型收到原始命令文本”。
+  - 新增 `parse_switch_command(user_text, command_names) -> (name, args) | None` 统一命令判定，`match_switch_cmd` 改为它的布尔包装：支持精确名、`COMMAND_SEPARATORS` 分隔参数、紧贴非 ASCII 中文参数（直接作为任务参数）、单字母 ASCII 容错（`/keyang`、`/keyang 建模`）与长命令少一字母容错（`/richan 继续`）；继续拒绝 `/keyanadd`、`/keyanxy`、`/keyan/foo`、`/keyan,hi` 与正文提及命令的场景。
+  - 新增 `extract_command_args` 与 `build_daily_switch_context(task_args)`，`build_research_switch_context(task_args="")` 支持附带任务块 `<task_from_command>`：钩子判定切换即自足注入完整状态与参数，并明确指示模型忽略原文残留的 `/keyan…` 前缀。因此无论宿主是否展开模板，最终切换状态与实际执行任务一致。
+- **展开模板误把正文示例当参数 / 空参数残留 `$ARGUMENTS`**：
+  - 核实宿主 `replaceParameters` 在参数列表为空时原样返回模板，导致单独 `/keyan` 展开后底部残留字面量 `$ARGUMENTS`。
+  - `extract_command_args` 只接受紧邻 `<command-name>` 的首行 `<command-args>`（并校验命令名属于对应方向）或原始斜杠前缀，免疫正文示例与 `$ARGUMENTS` 字面量（开发中单元测试曾实测到模板说明文字里的尖括号示例被误抓，已同步改为中文无尖括号表述）。
+  - `commands/keyan.md` 与 `commands/richang.md` 改为**条件式诚实文案**：本轮有 `<system-reminder data-role="hook">` 内 `<current_mode>` 注入则遵循钩子；没有钩子注入时不再谎称“钩子已注入完整准则”——`/keyan` 指示先 Read `~/.workbuddy/ecp-mode/core/ecp-research-core.md` 恢复全文后执行，`/richang` 明确从本轮停止 ECP 准则并如实说明未收到钩子确认。两份模板均声明忽略残留字面量 `$ARGUMENTS`。
+
+### 新增
+
+- **科研模式「使用其他 Skill」准则与文档**：
+  - `core/ecp-research-core.md` 新增「Skill 与本地 SOP 优先级」条款（4127 → **4319** 字符，4400 硬预算内）：本地 SOP / `rules_lock` / 工程契约永远高于外部 Skill 流程；具体环节遇到匹配特征自主按需加载（不等用户催、不做开局检索仪式）；只取局部方法/工具用法，不照搬其项目初始化、目录模板或交付清单；可用离线 `skill_router` 查候选并在加载前 Read 核验。
+  - 精简锚点同步加入对应短语（424 → **469** 字符，上限 640），Mod 适配器 `ECP_CORE` 已通过 `sync_core.py` 同步（`sync_core.py --check` 通过）。
+  - `README.md` 新增「科研模式下使用其他 Skill 的规则」专节（本地 SOP 优先、自主触发时机、局部萃取与证据链验收、子代理显式传导、离线 `skill_router` / `audit-candidate` 协同）；`docs/PROMPT_FRAMEWORK.md` 新增第 8 节记录设计动机、预算内例外与「未做新盲评、不宣称分数提升」的诚实边界。
+- **测试与隐私守护**：unittest 由 **128 项增至 136 项**（`test_hook_units.py` +4、`test_hook.py` +4）。新增覆盖紧贴中文参数/连写任务的参数提取、展开与未展开模板一致性矩阵、空参数模板不生成任务块、模板条件式文案契约，以及**调试日志 `cmd` 字段仅记录 ASCII 命令前缀、不泄漏紧贴中文任务正文**（`append_debug` 同步加固）。
+
+### 变更（行为边界变更，已在文档明示）
+
+- `/keyan好`、`/richang好` 等命令名后紧贴单个汉字的形式，由 v1.1.0 的「不切换」调整为「切换并把该汉字及后续内容作为紧贴参数」。原因：中文用户连写 `/keyan联网…` 是真实高频输入，若把“仅 1 个汉字”与“多个汉字紧贴参数”区别对待会产生任意边界；现在统一规定「非 ASCII 紧贴字符一律是参数，ASCII 连续字母才适用拼写容错」，规则无歧义。
+
 ## [1.1.0] - 2026-12-31
 
 状态目录生命周期、安装器事务化、版本发布工具链、认知与提示词的克制迭代。

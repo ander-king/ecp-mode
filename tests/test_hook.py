@@ -375,5 +375,76 @@ class TestStateLifecycle(HookTestBase):
         self.assert_state("s_periodic", "research", 12)
 
 
+class TestTightChineseCommandE2E(HookTestBase):
+    def test_keyan_tight_cjk_switches_and_executes_task(self):
+        sid = "s_tight_cn"
+        out = self.run_hook({"session_id": sid, "prompt": wrap_ctx("<user_query>/keyan联网找一道数模题，并完整的完成他</user_query>")})
+        ctx = self.ctx(out)
+        self.assertIn("已切入科研模式", ctx)
+        self.assertIn("<ecp_research_mode>", ctx)
+        self.assertIn("<task_from_command>\n联网找一道数模题，并完整的完成他\n</task_from_command>", ctx)
+        self.assertIn("严禁去搜索", ctx)
+        self.assert_state(sid, "research", 0)
+
+        # 后续普通科研轮次持续注入精简锚点
+        out2 = self.run_hook({"session_id": sid, "prompt": "继续"})
+        self.assertIn("科研模式（ECP）", self.ctx(out2))
+        self.assert_state(sid, "research", 1)
+
+    def test_richang_tight_cjk_switches_back_to_daily_with_task(self):
+        sid = "s_tight_daily"
+        self.run_hook({"session_id": sid, "prompt": "/keyan"})
+        out = self.run_hook({"session_id": sid, "prompt": wrap_ctx("<user_query>/richang收尾整理文档</user_query>")})
+        ctx = self.ctx(out)
+        self.assertIn("已切回日常模式", ctx)
+        self.assertIn("<task_from_command>\n收尾整理文档\n</task_from_command>", ctx)
+        self.assertNotIn("<ecp_research_mode>", ctx)
+        self.assert_state(sid, "daily", 0)
+
+    def test_hook_and_template_decisions_never_contradict(self):
+        # 模拟宿主引擎 isCommand: n == name or n.startswith(name + ' ') 才会展开模板
+        # 不变量：只要展开模板，钩子 marker 判定必须与钩子命令判定一致（不会模板说切了但钩子没切/反向）
+        inputs = [
+            "/keyan", "/keyan 建模", "/keyan联网找题", "/keyan，帮我建模",
+            "/keyan\u3000建模", "/richang", "/richang 收尾", "/richang收尾", "/richang。",
+        ]
+        for i, raw in enumerate(inputs):
+            with self.subTest(raw=raw):
+                name = "/richang" if raw.startswith("/richang") else "/keyan"
+                expected_mode = "daily" if name == "/richang" else "research"
+                engine_expands = (raw == name or raw.startswith(name + " "))
+                sid = f"s_cons_{i}"
+                out = self.run_hook({"session_id": sid, "prompt": raw})
+                # 钩子必须识别全部这 8 种合法分隔/连写切换输入
+                self.assert_state(sid, expected_mode, 0)
+                if engine_expands:
+                    # 构造展开后的模板消息：command-name 标签 + 模板标记 + 模板正文
+                    tpl = Path(ROOT / "commands" / ("richang.md" if expected_mode == "daily" else "keyan.md")).read_text(encoding="utf-8")
+                    body = tpl.split("---", 2)[2]
+                    args_part = raw[len(name):].strip()
+                    args_tag = f" <command-args>{args_part}</command-args>" if args_part else ""
+                    expanded = f"<command-message>{name[1:]}</command-message> <command-name>{name}</command-name>{args_tag}\n{body}"
+                    out2 = self.run_hook({"session_id": sid + "_exp", "prompt": expanded})
+                    self.assert_state(sid + "_exp", expected_mode, 0)
+                    ctx2 = self.ctx(out2)
+                    if args_part:
+                        self.assertIn(args_part, ctx2)
+                    else:
+                        # 空参数展开模板时，不能把模板正文或字面量 $ARGUMENTS 当成附带任务
+                        self.assertNotIn("<task_from_command>", ctx2)
+                else:
+                    # 模板未展开时模型收到原始 user_query + 钩子注入：钩子注入必须自足且明确指出参数
+                    self.assertIn("<current_mode>", self.ctx(out))
+
+    def test_command_templates_use_conditional_honest_wording(self):
+        for fname in ("keyan.md", "richang.md"):
+            txt = (ROOT / "commands" / fname).read_text(encoding="utf-8")
+            self.assertIn("<system-reminder data-role=\"hook\">", txt)
+            self.assertIn("$ARGUMENTS", txt)
+            self.assertIn("残留字面量", txt)
+            self.assertNotIn("钩子已在本轮注入了完整的", txt)
+        self.assertIn("core/ecp-research-core.md", (ROOT / "commands" / "keyan.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

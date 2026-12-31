@@ -80,6 +80,7 @@ class TestRepoConsistency(unittest.TestCase):
             "外部化工作记忆",
             "验证前置",
             "反方自检",
+            "本地 SOP 优先级",
         ):
             self.assertIn(phrase, core, "core prompt lost required invariant: " + phrase)
 
