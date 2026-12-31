@@ -111,6 +111,17 @@ class TestMatchSwitchCmd(HookUnitBase):
             ("/daily\t继续", hook.DAILY_COMMANDS),
             ("/ecp-daily：收尾", hook.DAILY_COMMANDS),
             ("  /keyan  \n", hook.RESEARCH_COMMANDS),
+            # Chinese full-width punctuation is a valid command separator too.
+            ("/keyan，帮我建模", hook.RESEARCH_COMMANDS),
+            ("/keyan。", hook.RESEARCH_COMMANDS),
+            ("/keyan；任务", hook.RESEARCH_COMMANDS),
+            ("/keyan！紧急", hook.RESEARCH_COMMANDS),
+            ("/keyan？确认一下", hook.RESEARCH_COMMANDS),
+            ("/keyan、建模", hook.RESEARCH_COMMANDS),
+            ("/richang，收尾", hook.DAILY_COMMANDS),
+            ("/richang。", hook.DAILY_COMMANDS),
+            ("/ecp-research，任务", hook.RESEARCH_COMMANDS),
+            ("/ecp-daily；收尾", hook.DAILY_COMMANDS),
         ]
         for text, names in cases:
             with self.subTest(text=text):
@@ -185,9 +196,11 @@ class TestMatchSwitchCmd(HookUnitBase):
             None,
             "/ keyan",
             "/keyan,hi",
-            "/keyan，任务",
-            "/keyan；任务",
             "/keyan/foo",
+            # Non-ASCII trailing chars are not treated as single-letter typos.
+            "/keyan好",
+            "/keyanadd",
+            "/richang好",
             "请用 /keyan 进入科研模式",
             "我刚才输入了 /richang 测试",
             "keyan /richang",
@@ -515,12 +528,40 @@ class TestSwitchMarkerAndSeparators(HookUnitBase):
         self.assertEqual(hook.detect_switch_marker(prompt), "research")
         self.assertEqual(hook.detect_switch_marker("[ECP_MODE_SWITCH:DAILY]\nbody [ECP_MODE_SWITCH:RESEARCH]"), "daily")
 
-    def test_detect_switch_marker_earliest_in_text_wins_without_anchor(self):
-        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:DAILY] y [ECP_MODE_SWITCH:RESEARCH]"), "daily")
-        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:RESEARCH] y"), "research")
-        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:DAILY] y"), "daily")
+    def test_detect_switch_marker_ignores_prose_and_code_block_mentions(self):
+        # Inline mentions are never commands; only template structure counts.
+        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:DAILY] y [ECP_MODE_SWITCH:RESEARCH]"), "")
+        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:RESEARCH] y"), "")
+        self.assertEqual(hook.detect_switch_marker("x [ECP_MODE_SWITCH:DAILY] y"), "")
         self.assertEqual(hook.detect_switch_marker("no markers here"), "")
         self.assertEqual(hook.detect_switch_marker(""), "")
+        # Marker must be the first non-empty body line, not mid-prose.
+        self.assertEqual(hook.detect_switch_marker("请看：\n[ECP_MODE_SWITCH:DAILY]\n不是命令"), "")
+        # Fenced code blocks are stripped before inspection (F-01 repro).
+        codeblock = "帮我看看这段文档里的标记是什么意思：\n```\n[ECP_MODE_SWITCH:DAILY]\n```\n它是不是一个开关？"
+        self.assertEqual(hook.detect_switch_marker(codeblock), "")
+        self.assertEqual(hook.detect_switch_marker("~~~\n[ECP_MODE_SWITCH:RESEARCH]\n~~~\ntail"), "")
+        # Unclosed fence hides everything after it.
+        self.assertEqual(hook.detect_switch_marker("```\n[ECP_MODE_SWITCH:RESEARCH]\nbody"), "")
+
+    def test_detect_switch_marker_accepts_command_template_contexts(self):
+        # Expanded command template with <command-name>/<command-message> tags:
+        # line-anchored marker is authoritative even if user args quote the other marker.
+        expanded = (
+            "<command-message>keyan</command-message> <command-name>/keyan</command-name>\n"
+            "[ECP_MODE_SWITCH:RESEARCH]\n用户附带：\n```\n[ECP_MODE_SWITCH:DAILY]\n```\n"
+        )
+        self.assertEqual(hook.detect_switch_marker(expanded), "research")
+        expanded_daily = (
+            "<command-message>richang</command-message> <command-name>/richang</command-name>\n"
+            "[ECP_MODE_SWITCH:DAILY]\n正文引用 [ECP_MODE_SWITCH:RESEARCH]\n"
+        )
+        self.assertEqual(hook.detect_switch_marker(expanded_daily), "daily")
+        # Leading marker accepted after YAML frontmatter or a single <user_query> wrapper.
+        self.assertEqual(hook.detect_switch_marker("---\ndescription: x\n---\n[ECP_MODE_SWITCH:DAILY]\nbody"), "daily")
+        self.assertEqual(hook.detect_switch_marker("<user_query>[ECP_MODE_SWITCH:RESEARCH]\nbody</user_query>"), "research")
+        # A command tag alone with no marker line does not switch.
+        self.assertEqual(hook.detect_switch_marker("<command-name>/keyan</command-name>\n普通正文"), "")
 
 
 class TestInjectionBudget(HookUnitBase):

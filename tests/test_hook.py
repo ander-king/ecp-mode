@@ -145,6 +145,34 @@ class TestModeSwitching(HookTestBase):
         self.assertIn("已切入科研模式", self.ctx(out))
         self.assertEqual(self.state("sD")["mode"], "research")
 
+    def test_chinese_punctuation_after_command_switches(self):
+        out = self.run_hook({"session_id": "sCnCmd", "prompt": "/keyan，帮我建模"})
+        self.assertIn("已切入科研模式", self.ctx(out))
+        self.assertEqual(self.state("sCnCmd")["mode"], "research")
+        out2 = self.run_hook({"session_id": "sCnCmd", "prompt": "/richang，收尾"})
+        self.assertIn("已切回日常模式", self.ctx(out2))
+        self.assertEqual(self.state("sCnCmd")["mode"], "daily")
+
+    def test_marker_in_fenced_code_block_does_not_flip_research_mode(self):
+        self.run_hook({"session_id": "sFence", "prompt": "/keyan"})
+        msg = wrap_ctx(
+            "<user_query>帮我看看这段文档里的标记是什么意思：\n"
+            "```\n[ECP_MODE_SWITCH:DAILY]\n```\n它是不是一个开关？</user_query>"
+        )
+        out = self.run_hook({"session_id": "sFence", "prompt": msg})
+        ctx = self.ctx(out)
+        self.assertIn("科研模式", ctx)
+        self.assertNotIn("已切回日常模式", ctx)
+        self.assertEqual(self.state("sFence")["mode"], "research")
+        self.assertEqual(self.state("sFence")["turns"], 1)
+
+    def test_marker_in_code_block_does_not_switch_daily_session(self):
+        sid = "sFenceD"
+        msg = "<user_query>```\n[ECP_MODE_SWITCH:RESEARCH]\n```</user_query>"
+        out = self.run_hook({"session_id": sid, "prompt": msg})
+        self.assertEqual(self.ctx(out), "")
+        self.assertFalse((Path(self.state_dir) / (sid + ".json")).exists())
+
     def test_keyan_with_inline_task(self):
         out = self.run_hook({"session_id": "sE", "prompt": "/keyan 只有7组均值数据想预测去除率"})
         ctx = self.ctx(out)

@@ -20,7 +20,7 @@
   - `core/ecp-research-core.md`（3812 → 4127 字符，sha256 `dc84f191247f`）：新增「反方自检」（关键结论先想 1–2 个最可能推翻它的情形/反例）、「外部化工作记忆」（长任务将关键数值、阶段结论、待办写入 `progress.md`/`results.json` 等工件，压缩或中断后先读回恢复）、「验证前置」（声称已验证前实际重跑关键脚本/断言；核心数字用第二路径复核）。
   - 精简锚点同步加入这两条要点（424 字符，确定性常量）；`docs/PROMPT_FRAMEWORK.md` 新增第 7 节，记录借鉴来源（Anthropic 上下文工程与长程 harness、Reflexion、Chain-of-Verification、Lost in the Middle、prompt caching）与诚实边界（无新增盲评数据，不宣称得分提升）。
 - **CI**：测试矩阵新增 Python 3.14，现为 `ubuntu-24.04` / `windows-latest` × Python 3.9 / 3.13 / 3.14；新增 `concurrency` 组（`ci-${{ github.ref }}`），同分支新运行自动取消旧运行。
-- **测试**：unittest 由 38 项增至 124 项（`test_hook.py` 30、`test_hook_units.py` 49、`test_installer.py` 28、`test_repo_consistency.py` 17）。新增覆盖：
+- **测试**：unittest 由 38 项增至 128 项（`test_hook.py` 33、`test_hook_units.py` 50、`test_installer.py` 28、`test_repo_consistency.py` 17）。新增覆盖（含标记误触/代码块防护与中文标点分隔符回归用例）：
   - 钩子纯函数边界（命令匹配与容错、中文别名、多形态输入解析、`safe_session_id`、TTL 解析、核心加载）；
   - 注入文本确定性、缓存友好与篇幅预算（锚点 ≤ 640 字符、core ≤ 4400 字符、core 关键不变量必须保留）；
   - 状态清理/TTL/旧格式兼容/周期重注入清理/调试日志不受影响；
@@ -45,7 +45,9 @@
 
 - **`timeout` 单位错误（关键）**：WorkBuddy `settings.json` 的钩子 `timeout` 单位是**秒**（官方文档默认 60 秒；实测 5.13.2 将配置值 ×1000 转为毫秒）。旧安装器写入的 `5000` 实际是 5000 秒、形同无超时保护；改为常量 `HOOK_TIMEOUT_SECONDS = 10`（10 秒）。重跑 `install` 即会把旧 ECP 条目归一为 `10`（只替换 command 含 `ecp_mode_hook.py` 的条目；无关 hook 的 `5000` 保持不动）。
 - **隐私清理与泄漏守护加强**：`docs/ecp-framework-background.zh.md`、`prompts/ecp-modules.zh.md`、`docs/INSTALL.md`、`README.md` 中残留的本机路径改为占位符；`test_no_personal_absolute_paths_leak` 改为大小写不敏感并新增 WorkBuddy 配置目录名与个人盘符路径正则（用户主目录与 WorkBuddy 配置目录的盘符路径）。
-- **钩子边界修正**：`[ECP_MODE_SWITCH:*]` 行首锚定标记优先于正文中的散文引用（模板正文引用另一标记不再翻转模式）；命令分隔符兼容全角空格与 NBSP；状态清理的 TTL 扫描跳过 `.` 开头文件（最近 1 小时内的 `.tmp-*.json` 不会被 TTL=0 误删）。
+- **钩子边界修正（F-01 / F-02）**：
+  - **模式标记只信任命令模板语境**：`detect_switch_marker()` 先剥离围栏代码块（```` ``` ```` / `~~~`），仅接受含 `<command-name>`/`<command-message>` 标签的展开命令模板中的行首标记，或无标签模板中作为首个非空正文行（可带 YAML frontmatter / 单个 `<user_query>` 包装）的标记；正文或代码块中引用的 `[ECP_MODE_SWITCH:*]` 不再误切模式。
+  - **中文标点分隔符与拼写容错边界**：`match_switch_cmd()` 将全角 `，。；！？、` 纳入命令分隔符（与 `:`、`：`、全角空格、NBSP 一致）；单字符拼写容错仅对 ASCII 字母数字生效（`/keyan好` 不再误触，`/keyan，帮我建模`、`/richang。` 正确切换）；状态清理的 TTL 扫描跳过 `.` 开头文件（最近 1 小时内的 `.tmp-*.json` 不会被 TTL=0 误删）。
 - **安装器健壮性**：`settings.json` 是目录/不可读、`commands` 文件不可读、`status` 遇到损坏或非对象 manifest 时改为干净报错并返回非零（不再 traceback 或误报 INSTALLED）；`describe_hook_timeout` 对 NaN/Infinity/负数/布尔值返回 `unrecognized`；第 7 步读原 `settings.json` 失败会中止并回滚；`--workbuddy-home` 原先不存在且安装失败时，回滚会移除新建的空配置目录；`sync_core.py` 的 `os.replace` 失败会清理 `.sync-index.js.tmp`。
 - **安装清单记录的 Python 解释器**：`manifest["python"]` 改记规范化后的 `--python`（此前误记运行安装器的 `sys.executable`）。
 - **拼写容错阈值**：少一字母容错改为要求去掉斜杠后字母数 ≥6（`len(nl) >= 7`），`/keya`、`/dail` 不再误触发切换，`/richan`、`/ecp-researc` 仍容错。

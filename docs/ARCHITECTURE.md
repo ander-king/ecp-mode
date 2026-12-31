@@ -53,12 +53,22 @@ flowchart TB
                    └─► 模型收到：用户消息（模板）+ 钩子注入的 <system-reminder data-role="hook">（完整 ECP 准则）
 ```
 
-钩子运行在模板展开**之前**，且不同模型/输入形态下拿到的 `prompt` 可能是裸文本、`<user_query>…</user_query>` 包装、带 `<system-reminder>` 的前后缀，或展开后的 `<command-name>` / marker 文本。因此 `extract_user_text()` 按以下优先级提取：
+钩子运行在模板展开**之前**，且不同模型/输入形态下拿到的 `prompt` 可能是裸文本、`<user_query>…</user_query>` 包装、带 `<system-reminder>` 的前后缀，或展开后的 `<command-name>` / marker 文本。因此解析分两层：`extract_user_text()` 负责还原用户输入，`detect_switch_marker()` 负责判断模式标记是否真的来自命令模板。
 
-1. 文本中出现 `ECP_MODE_SWITCH:RESEARCH` / `ECP_MODE_SWITCH:DAILY` 标记 → 直接采用标记；
+`extract_user_text()` 按以下优先级提取：
+
+1. 文本中出现 `ECP_MODE_SWITCH:RESEARCH` / `ECP_MODE_SWITCH:DAILY` 标记 → 保留原文交由标记判定与后续命令匹配（标记本身不再无条件视为切换）；
 2. 存在 `<command-name>/xxx</command-name>` → 还原为 `/xxx` + `<command-args>`；
 3. 取最后一个 `<user_query>…</user_query>` 块；
 4. 去掉 `<system-reminder …>…</system-reminder>` 块后的剩余文本。
+
+`detect_switch_marker()` 的判定规则（v1.1 加固）：
+
+- 先剥离围栏代码块（```` ``` ```` / `~~~`，未闭合围栏视为延伸到文末），再识别 `[ECP_MODE_SWITCH:*]`；
+- 含 `<command-name>` / `<command-message>` 标签的展开命令模板：只认**行首锚定**的标记行，按出现位置取最早的；
+- 无命令标签的裸模板：只认**首个非空正文行**（允许前置 YAML frontmatter 或单个 `<user_query>` 包裹）就是标记行的情况；
+- 正文中、代码块中引用的 `[ECP_MODE_SWITCH:*]` 一律忽略，不会翻转当前模式或把科研会话切回日常；无标记命中时仍回退到命令名 / 中文别名匹配；
+- 命令分隔符兼容 ASCII 空白、`:`、`：`、全角空格、NBSP 与常见中文标点（`，。；！？、`）；单字符拼写容错仅对 ASCII 字母数字生效（`/keyan好` 不误触，`/keyang` 仍容错）。
 
 这样无论宿主/模型怎样包装或命令模板是否已经展开，**模式切换都不依赖模板展开成功**；钩子识别到切换后自己会把完整准则注入，并在上下文中明确写「严禁搜索 /keyan 或任何斜杠变体」。
 

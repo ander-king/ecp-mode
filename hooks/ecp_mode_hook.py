@@ -31,6 +31,18 @@ STATE_SCHEMA = 2             # bumped when the per-session state layout changes
 DEFAULT_STATE_TTL_DAYS = 30  # idle session state files older than this are pruned
 STALE_TMP_SECONDS = 3600     # abandoned atomic-write temp files are pruned after 1h
 
+# Characters that may immediately follow a slash command before its arguments
+# (ASCII whitespace, colon, full-width space / NBSP, and common Chinese punctuation).
+COMMAND_SEPARATORS = (
+    " ", "\t", "\r", "\n", "\u3000", "\u00a0",
+    "：", ":", "，", "。", "；", "！", "？", "、",
+)
+_COMMAND_SEP_SPLIT_RE = re.compile(r"[\s：:，。；！？、]+")
+_MARKER_LINE_RE = re.compile(r"(?m)^[ \t]*\[ECP_MODE_SWITCH:(RESEARCH|DAILY)\][ \t]*\r?$")
+_FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})[ \t]*\r?$")
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n")
+
 
 def _base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
@@ -211,20 +223,24 @@ def match_switch_cmd(user_text: str, command_names) -> bool:
     s = (user_text or "").strip()
     if not s.startswith("/"):
         return False
-    first = re.split(r"[\s：:]+", s, maxsplit=1)[0].lower()
+    first = _COMMAND_SEP_SPLIT_RE.split(s, maxsplit=1)[0].lower()
     if len(first) <= 1:
         return False
-    # Must be followed by end, whitespace (incl. full-width/NBSP), or a colon to avoid matching prose like "/keynotes are".
+    # Must be followed by end, whitespace (incl. full-width/NBSP), a colon, or
+    # common Chinese punctuation to avoid matching prose like "/keynotes are".
     tail = s[len(first):len(first) + 1]
-    if tail and tail not in (" ", "\t", "\r", "\n", "\u3000", "\u00a0", "：", ":"):
+    if tail and tail not in COMMAND_SEPARATORS:
         return False
     for name in command_names:
         nl = name.lower()
         if first == nl:
             return True
-        # One trailing extra letter: /keyang -> /keyan, /richanga -> /richang
+        # One trailing extra ASCII letter/digit: /keyang -> /keyan, /richanga -> /richang.
+        # Non-ASCII trailing characters (e.g. "/keyan好" or punctuation) are not typos.
         if len(first) == len(nl) + 1 and first.startswith(nl):
-            return True
+            extra = first[len(nl):]
+            if extra.isascii() and extra.isalnum():
+                return True
         # One dropped letter for names with at least 6 letters (slash excluded): /richan -> /richang
         # (len(nl) counts the leading slash, so >= 7 means >= 6 letters: /keya and /dail do not match.)
         if len(nl) >= 7 and len(first) == len(nl) - 1 and nl.startswith(first):
@@ -274,28 +290,73 @@ DAILY_SWITCH_CONTEXT = (
 )
 
 
-def detect_switch_marker(prompt: str) -> str:
-    """Return 'research', 'daily' or '' for [ECP_MODE_SWITCH:*] markers.
+def strip_fenced_code_blocks(text: str) -> str:
+    """Replace fenced code blocks (``` or ~~~) with blank lines.
 
-    Line-anchored markers (how commands/keyan.md and richang.md embed them) win by
-    position. Prose mentions count only when no anchored marker exists, so quoting
-    the other marker inside a command template cannot flip the intended switch.
+    Markers quoted inside examples/documentation must never flip the session mode.
+    Unclosed fences are treated as extending to the end of the text.
+    """
+    if not text:
+        return ""
+    out = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines(keepends=True):
+        if not fence_char:
+            m = _FENCE_OPEN_RE.match(line)
+            if m:
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                out.append("\n")
+                continue
+            out.append(line)
+        else:
+            m = _FENCE_CLOSE_RE.match(line.rstrip("\r\n"))
+            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len:
+                fence_char = ""
+                fence_len = 0
+            out.append("\n")
+    return "".join(out)
+
+
+def detect_switch_marker(prompt: str) -> str:
+    """Return 'research', 'daily' or '' for command-template mode markers.
+
+    Only command-template contexts count:
+    - Expanded slash-command messages carry <command-name>/... or <command-message>...
+      tags; in that context line-anchored [ECP_MODE_SWITCH:*] lines win by position
+      (so prose quoting the other marker inside the template cannot flip the switch).
+    - Templates without command tags are accepted only when the marker is the very
+      first non-empty body line (optionally preceded by YAML frontmatter or wrapped
+      in a single <user_query> block).
+    Markers quoted later in prose or inside fenced code blocks are ignored.
     """
     if not prompt:
         return ""
-    hits = [(m.start(), m.group(1)) for m in re.finditer(r"(?m)^[ \t]*\[ECP_MODE_SWITCH:(RESEARCH|DAILY)\]", prompt)]
-    if hits:
-        hits.sort()
-        return "research" if hits[0][1] == "RESEARCH" else "daily"
-    pos_r = prompt.find(RESEARCH_MARK)
-    pos_d = prompt.find(DAILY_MARK)
-    if pos_r < 0 and pos_d < 0:
+    text = strip_fenced_code_blocks(prompt)
+
+    has_command_tag = bool(
+        re.search(r"<command-(?:name|message)\b[^>]*>[^<]+</command-(?:name|message)>", text)
+    )
+    if has_command_tag:
+        hits = [(m.start(), m.group(1)) for m in _MARKER_LINE_RE.finditer(text)]
+        if hits:
+            hits.sort()
+            return "research" if hits[0][1] == "RESEARCH" else "daily"
         return ""
-    if pos_d < 0:
-        return "research"
-    if pos_r < 0:
-        return "daily"
-    return "research" if pos_r < pos_d else "daily"
+
+    body = re.sub(r"<system-reminder\b[^>]*>[\s\S]*?</system-reminder>", "\n", text).strip()
+    m_uq = re.fullmatch(r"<user_query>([\s\S]*)</user_query>", body)
+    if m_uq:
+        body = m_uq.group(1).strip()
+    body = _FRONTMATTER_RE.sub("", body, count=1)
+    lines = body.splitlines()
+    first_idx = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first_idx is not None:
+        m = _MARKER_LINE_RE.match(lines[first_idx])
+        if m:
+            return "research" if m.group(1) == "RESEARCH" else "daily"
+    return ""
 
 
 def main() -> None:
