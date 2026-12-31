@@ -16,18 +16,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # ubuntu-latest has moved to Ubuntu 26.04, where python-versions has no
+        # prebuilt Python 3.9. Pin 24.04 so 3.9 and 3.13 are both available.
+        os: [ubuntu-24.04, windows-latest]
         python-version: ["3.9", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Set up Node.js (for ESM syntax check)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 

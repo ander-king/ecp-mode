@@ -2,6 +2,16 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.1] - 2026-12-31
+
+CI 与跨平台测试修复，无功能变更。
+
+### 修复
+
+- **Windows 短路径下的安装器测试断言**：`scripts/install.py` 会把 WorkBuddy 配置目录规范化为长路径后写入钩子命令；GitHub Windows runner 的 `TEMP` 使用 8.3 短名（如 `RUNNER~1`），测试原先用未解析的短路径比较导致失败，现改为按 `Path.resolve()` 后的路径断言。
+- **CI 的 Python 3.9 任务**：`ubuntu-latest` 已迁移至 Ubuntu 26.04，`actions/setup-python` 暂无 26.04 的 Python 3.9 预构建；CI 矩阵改为固定 `ubuntu-24.04`（3.9 与 3.13 均有官方构建）。
+- **CI 依赖升级**：`actions/checkout@v7.0.1`、`actions/setup-python@v7.1.0`、`actions/setup-node@v7.2.0`，消除 Node.js 20 弃用警告。
+
 ## [1.0.0] - 2026-12-31
 
 首个开源版本：把 ECP（弹性认知提示）科研/日常双模式插件通用化、工程化并接入 WorkBuddy。

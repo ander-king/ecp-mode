@@ -87,7 +87,9 @@ class TestInstall(InstallerTestBase):
         self.assertEqual(entries[0]["type"], "command")
         self.assertEqual(entries[0]["timeout"], 5000)
         self.assertIn("-X utf8 -B", entries[0]["command"])
-        self.assertIn((target / "hooks" / "ecp_mode_hook.py").as_posix(), entries[0]["command"])
+        # The installer resolves the config dir, which on Windows expands 8.3 short
+        # path segments (e.g. RUNNER~1 -> runneradmin). Compare the resolved form.
+        self.assertIn((target / "hooks" / "ecp_mode_hook.py").resolve().as_posix(), entries[0]["command"])
         # The unrelated hook must survive untouched.
         self.assertEqual(new["hooks"]["UserPromptSubmit"][0], old["hooks"]["UserPromptSubmit"][0])
 
