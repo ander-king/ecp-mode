@@ -9,7 +9,7 @@ flowchart TB
     subgraph Classic["经典双通道（主路径，WorkBuddy 5.13.2 桌面实测可用）"]
         CMD["commands/keyan.md · richang.md<br/>（~/.workbuddy/commands/）"]
         HOOK["hooks/ecp_mode_hook.py<br/>（settings.json → hooks.UserPromptSubmit）"]
-        STATE[("state/&lt;session_id&gt;.json<br/>{mode, turns}")]
+        STATE[("state/&lt;session_id&gt;.json<br/>{mode, turns, v, updated_at}")]
         CORE["core/ecp-research-core.md"]
         CMD -->|"展开为指令（含 ECP_MODE_SWITCH 标记）"| MODEL["模型输入"]
         CMD -.->|"原始 prompt 先到钩子"| HOOK
@@ -77,7 +77,7 @@ flowchart TB
 状态文件：`<config>/ecp-mode/state/<sanitized_session_id>.json`
 
 ```json
-{"mode": "research", "turns": 3}
+{"mode": "research", "turns": 3, "v": 2, "updated_at": 1798690891}
 ```
 
 - `session_id` 经 `[^A-Za-z0-9_-] → "_"` 清洗并截断 120 字符，防路径穿越。
@@ -85,6 +85,7 @@ flowchart TB
 - 状态文件不存在或损坏时按 `daily` 处理（fail-open，绝不误注入科研准则）。
 - 切换到 `daily` 时 `turns` 归零；切换到 `research` 时 `turns` 归零。
 - 切换为 `daily` 的当轮额外注入一段「历史 ECP 规则即刻失效」上下文，避免前几轮科研模式历史残留影响日常对话。
+- 状态生命周期：写入附带 `v`（结构版本号，当前 2）与 `updated_at`（Unix 秒）；读取只依赖 `mode`/`turns`，旧版无新字段的文件保持兼容。每次模式切换时顺手清理：mtime 超过 TTL（默认 30 天，可用 `ECP_MODE_STATE_TTL_DAYS` 调整）的其他会话状态文件，以及超过 1 小时的遗留 `.tmp-*.json`；`hook_debug.log` 不受影响，继续按体积滚动。
 
 ### 2.4 钩子安全契约
 
@@ -142,7 +143,14 @@ flowchart TB
 - Mod 适配器通过 `scripts/sync_core.py` 把该文件内容写成 `index.js` 中的 `const ECP_CORE = "<JSON 字符串>";` 常量，并同步 `ECP_CORE_VERSION`（来自 `VERSION`）；
 - 测试 `tests/test_repo_consistency.py` 中的 `sync_core.py --check` 保证两者不漂移。
 
-## 6. 关键设计决策记录
+## 6. 版本与发布工程化
+
+- `python scripts/bump_version.py X.Y.Z` 一次更新 `VERSION`、`.codebuddy-plugin/marketplace.json`（`metadata.version` + 插件条目版本）、`plugins/ecp-mode/.codebuddy-plugin/plugin.json`、`docs/COMPATIBILITY.md` 的版本标记，并调用 `scripts/sync_core.py` 写入 `ECP_CORE_VERSION`。
+- `python scripts/bump_version.py --check` 校验所有记录位置彼此一致；unittest 与 CI 都会运行。
+- `CHANGELOG.md` 仍由人工按 Keep a Changelog 风格撰写，脚本不自动生成发布说明。
+- 安装器 `status` 会解析钩子命令中的解释器路径并校验其存在性，同时提示「已安装版本 ≠ 当前仓库版本」的可更新状态。
+
+## 7. 关键设计决策记录
 
 | 决策 | 原因 |
 |---|---|

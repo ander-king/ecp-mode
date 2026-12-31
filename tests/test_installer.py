@@ -181,6 +181,48 @@ class TestInstall(InstallerTestBase):
         self.assertEqual(list(data.keys()), ["hooks"])
 
 
+    def test_install_rejects_missing_python_without_writing(self):
+        self.seed_settings()
+        missing = (self.wb / "no-such-python.exe").as_posix()
+        cp = self.run_cli("install", "--workbuddy-home", str(self.wb), "--python", missing)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("not found", cp.stderr)
+        self.assertFalse((self.wb / "ecp-mode").exists())
+        self.assertFalse((self.wb / "commands").exists())
+
+    def test_manifest_records_requested_python(self):
+        self.seed_settings()
+        cp = self.run_cli("install", "--workbuddy-home", str(self.wb), "--python", sys.executable)
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        manifest = read_json(self.wb / "ecp-mode" / "install-manifest.json")
+        self.assertEqual(manifest["python"], sys.executable)
+        command = all_ecp_hook_entries(read_json(self.wb / "settings.json"))[0]["command"]
+        self.assertIn(Path(sys.executable).as_posix(), command)
+
+    def test_status_reports_missing_interpreter(self):
+        self.seed_settings()
+        self.assertEqual(self.run_cli("install", "--workbuddy-home", str(self.wb)).returncode, 0)
+        settings_path = self.wb / "settings.json"
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        entry = all_ecp_hook_entries(data)[0]
+        entry["command"] = '"%s" -X utf8 -B "x/ecp_mode_hook.py"' % (self.wb / "no-such-python.exe").as_posix()
+        settings_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        st = self.run_cli("status", "--workbuddy-home", str(self.wb))
+        self.assertEqual(st.returncode, 1, st.stdout)
+        self.assertIn("MISSING", st.stdout)
+
+    def test_status_hints_when_installed_version_differs(self):
+        self.seed_settings()
+        self.assertEqual(self.run_cli("install", "--workbuddy-home", str(self.wb)).returncode, 0)
+        manifest_path = self.wb / "ecp-mode" / "install-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["version"] = "0.0.1"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        st = self.run_cli("status", "--workbuddy-home", str(self.wb))
+        self.assertEqual(st.returncode, 0, st.stdout)
+        self.assertIn("Update available", st.stdout)
+
+
 class TestUninstall(InstallerTestBase):
     def test_uninstall_removes_only_ecp_parts_and_archives_dir(self):
         old = self.seed_settings()

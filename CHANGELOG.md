@@ -2,6 +2,39 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.0] - 2026-12-31
+
+状态目录生命周期管理、安装器解释器校验，以及版本发布工具链工程化。
+
+### 新增
+
+- **状态目录生命周期**（`hooks/ecp_mode_hook.py`）：
+  - 写入会话状态时附带结构版本 `v`（当前为 `2`）与 `updated_at`（Unix 秒时间戳）。
+  - 每次模式切换（`/keyan`、`/richang` 及等价中文说法）时清理其他会话的状态文件：mtime 超过 TTL 的 `*.json` 被删除，当前会话自身状态始终保留。TTL 默认 30 天，可用环境变量 `ECP_MODE_STATE_TTL_DAYS` 调整（非法或越界值回退到默认值）。
+  - 同一时机清理遗留超过 1 小时的原子写临时文件 `.tmp-*.json`（`STALE_TMP_SECONDS = 3600`）。
+  - 旧版不含 `v`/`updated_at` 的状态文件保持兼容：读取仍只依赖 `mode`/`turns`，下一次写入自动补齐新字段。
+  - `hook_debug.log` 不参与清理，继续按体积（超过 120 KB）滚动。
+- **版本发布脚本** `scripts/bump_version.py`：
+  - `bump_version.py X.Y.Z` 一键同步所有记录版本的位置：`VERSION`、`.codebuddy-plugin/marketplace.json`（`metadata.version` 与 `ecp-mode` 插件条目）、`plugins/ecp-mode/.codebuddy-plugin/plugin.json`、`docs/COMPATIBILITY.md` 的版本标记，并调用 `sync_core.py` 同步 Mod 适配器中的 `ECP_CORE_VERSION`。
+  - `bump_version.py --check` 校验全部记录位置与 `VERSION` 一致，不一致时逐项列出并返回 1；unittest 与 CI 均会执行。`CHANGELOG.md` 仍由人工撰写，脚本不生成。
+- **CI**：测试矩阵新增 Python 3.14，现为 `ubuntu-24.04` / `windows-latest` × Python 3.9 / 3.13 / 3.14；新增 `concurrency` 组（`ci-${{ github.ref }}`），同一分支的新运行会自动取消尚未完成的旧运行。
+- **测试**：unittest 由 38 项增至 47 项（`tests/test_hook.py` +4、`tests/test_installer.py` +4、`tests/test_repo_consistency.py` +1）。新增覆盖：模式切换清理超龄会话状态与遗留临时文件、`ECP_MODE_STATE_TTL_DAYS` 生效、清理不触碰 `hook_debug.log`、无 `v`/`updated_at` 的旧格式状态仍可读取并正常触发第 12 轮重注入；`install` 拒绝不存在的 `--python` 且零写入、安装清单记录用户传入的解释器、`status` 报告 `MISSING` 解释器并返回 1、已安装版本落后时提示 `Update available`；`bump_version.py --check` 一致性。
+
+### 变更
+
+- **钩子内部重构**（`hooks/ecp_mode_hook.py`）：重注入周期常量化 `REINJECT_EVERY = 12`；抽取 `load_core_text()`（核心文件缺失或不可读时返回空串，由调用方降级到精简锚点 `build_compact_anchor()`）、`state_ttl_seconds()`（解析并约束 `ECP_MODE_STATE_TTL_DAYS`）与 `prune_state_dir()`（尽力而为的清理，异常就地吞掉，维持钩子 `exit 0` 且 stderr 为空的契约）。
+- **安装器增强**（`scripts/install.py`）：
+  - `install` 在写入任何文件之前校验 `--python` 指向的解释器存在（路径形式检查文件是否存在，裸命令名经 `PATH` 查找），缺失时报错并以 1 退出，不做任何写入。
+  - `status` 解析钩子命令中的解释器并显示 `interpreter : <路径> (OK|MISSING)`；解释器缺失使状态判为 `NOT READY` 并返回 1。
+  - `status` 发现已安装版本与当前仓库 `VERSION` 不同时打印 `Update available` 提示，建议重新运行 `install` 刷新。
+- **状态文件格式**：`state/<session>.json` 由 `{"mode", "turns"}` 扩展为同时包含 `"v": 2` 与 `"updated_at"`。
+- **文档**：README、CONTRIBUTING、`docs/ARCHITECTURE.md` 补充发版流程、状态生命周期与解释器校验说明；`docs/INSTALL.md` 补充 `--python` 写入前校验、`status` 的 `interpreter` 行与升级后复核步骤；`docs/TROUBLESHOOTING.md` 逐条解释 `status` 新增的 `interpreter : <路径> (OK|MISSING)` 与 `Update available` 两行，并在第 10 节说明状态文件新字段、自动清理规则与 `ECP_MODE_STATE_TTL_DAYS` 的取值与生效方式。
+
+### 修复
+
+- **安装清单记录的 Python 解释器**：`install-manifest.json` 的 `python` 字段此前误记当前运行安装器的 `sys.executable`，现改为记录用户传入的 `--python`，与实际写入 `settings.json` 的钩子命令一致。
+- **卸载流程无用代码**：移除 `scripts/install.py` 归档分支中一段永远不会生效的空操作（`if archive.exists() and not (archive / "backups").exists(): pass`）。
+
 ## [1.0.2] - 2026-12-31
 
 ### 修复

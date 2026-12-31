@@ -114,6 +114,41 @@ def _is_ecp_hook_entry(entry) -> bool:
     return isinstance(entry, dict) and HOOK_MARKER in str(entry.get("command", ""))
 
 
+def extract_command_interpreter(command: str) -> str:
+    """Return the executable token from a hook command such as `"C:/.../python.exe" -X utf8 -B "hook.py"`."""
+    c = (command or "").strip()
+    if not c:
+        return ""
+    if c.startswith('"'):
+        end = c.find('"', 1)
+        return c[1:end] if end > 0 else ""
+    return c.split(None, 1)[0]
+
+
+def interpreter_available(interpreter: str) -> bool:
+    if not interpreter:
+        return False
+    looks_like_path = ("/" in interpreter or "\\" in interpreter or os.sep in interpreter)
+    if looks_like_path:
+        return Path(interpreter).expanduser().is_file()
+    return shutil.which(interpreter) is not None
+
+
+def python_executable_problem(python_exe: str) -> str:
+    """Return an error message when --python does not point at an existing interpreter, else ''."""
+    py = (python_exe or "").strip()
+    if not py:
+        return "empty --python value"
+    looks_like_path = ("/" in py or "\\" in py or os.sep in py)
+    if looks_like_path:
+        if not Path(py).expanduser().is_file():
+            return "Python interpreter not found: %s" % py
+        return ""
+    if shutil.which(py) is None:
+        return "Python interpreter not found on PATH: %s" % py
+    return ""
+
+
 def strip_ecp_hook_entries(ups_list):
     """Return (new_list, removed_count) preserving every non-ECP hook entry."""
     new_list = []
@@ -257,6 +292,11 @@ def cmd_install(args) -> int:
     hook_dst = target / "hooks" / "ecp_mode_hook.py"
     core_dst = target / "core" / "ecp-research-core.md"
 
+    py_problem = python_executable_problem(args.python)
+    if py_problem:
+        print("[ERROR] %s; nothing was written." % py_problem, file=sys.stderr)
+        return 1
+
     try:
         settings, raw, indent = load_settings(wb_home)
     except ValueError as exc:
@@ -303,7 +343,7 @@ def cmd_install(args) -> int:
         "version": read_version(),
         "installed_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "workbuddy_home": str(wb_home),
-        "python": sys.executable,
+        "python": args.python,
         "hook_command": command,
         "files": [
             "ecp-mode/hooks/ecp_mode_hook.py",
@@ -394,8 +434,6 @@ def cmd_uninstall(args) -> int:
         try:
             os.replace(str(target), str(archive))
             print("  - archived install dir -> %s" % archive)
-            if archive.exists() and not (archive / "backups").exists():
-                pass
         except OSError as exc:
             print("[warn] could not archive %s: %s" % (target, exc))
 
@@ -415,6 +453,10 @@ def cmd_status(args) -> int:
             meta = json.loads(manifest.read_text(encoding="utf-8"))
             print("Install dir          : %s (v%s, installed %s)" % (
                 target, meta.get("version", "?"), meta.get("installed_at", "?")))
+            installed_version = str(meta.get("version") or "")
+            if installed_version and installed_version != read_version():
+                print("Update available     : installed v%s, repository is v%s (re-run install to refresh)" % (
+                    installed_version, read_version()))
         except Exception:
             print("Install dir          : %s (manifest unreadable)" % target)
     else:
@@ -439,6 +481,10 @@ def cmd_status(args) -> int:
         print("Hook registered      : %s (%d entry)" % ("YES" if ecp_entries else "NO", len(ecp_entries)))
         for c in ecp_entries:
             print("  command            : %s" % c)
+            interp = extract_command_interpreter(c)
+            interp_ok = interpreter_available(interp)
+            print("  interpreter        : %s (%s)" % (interp or "?", "OK" if interp_ok else "MISSING"))
+            ok = ok and interp_ok
         ok = ok and len(ecp_entries) == 1
     except ValueError as exc:
         print("Hook registered      : NO (settings.json invalid: %s)" % exc)

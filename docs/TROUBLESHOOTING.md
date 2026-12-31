@@ -6,7 +6,10 @@
 python -X utf8 -B scripts/install.py status
 ```
 
-它会输出配置目录、安装版本、钩子命令、命令文件是否存在以及总体状态（`INSTALLED` / `NOT READY`）。
+它会逐项输出配置目录、安装版本与安装时间、钩子命令、安装文件与命令文件是否存在、状态文件数量以及总体状态（`INSTALLED` / `NOT READY`，后者返回码为 1）。其中两项容易看漏，具体含义与处置如下：
+
+- `  interpreter        : <解释器路径> (OK|MISSING)`：紧跟在钩子 `command` 行下方，取自该命令的第一个词——带路径分隔符时检查文件是否存在，裸命令名（如 `python`）检查能否在 `PATH` 上找到。`MISSING` 表示 `command` 里写的解释器已经不存在（换机、卸载/升级 Python、改过路径），钩子无法执行，`Overall` 必然是 `NOT READY`。处置：`python -X utf8 -B scripts/install.py install --python "<实际存在的解释器路径>"` 重跑安装，再 `status` 复核。`install` 会在写入任何文件前校验 `--python`，填错只会报错退出（返回码 1、零写入），不会破坏现有安装。没有注册钩子时（`Hook registered` 为 `NO`）这一行不会出现。
+- `Update available     : installed vX, repository is vY (re-run install to refresh)`：紧随 `Install dir` 行，表示 `ecp-mode/install-manifest.json` 里记录的已安装版本与当前仓库 `VERSION` 不一致，常见于 `git pull` 之后还没重装。这只是提醒，不影响 `Overall`（仍可能是 `INSTALLED`、返回码 0）；重跑 `install` 即刷新安装文件与版本号。
 
 ---
 
@@ -54,7 +57,7 @@ python -X utf8 -B scripts/install.py status
 ## 4. 切到科研模式后模型仍按老规则（要求先复述确认、强制多路径等）
 
 - 确认当前会话状态文件为 `research`（见 README 的查看状态命令）。
-- 看 `hook_debug.log`：切换轮应为 `switch_research`，后续轮应为 `research_turn_N`。若后续轮变成 `daily_passthrough`，说明 `session_id` 变了或状态目录被清空（每次安装到新配置目录、或重启时 `WORKBUDDY_CONFIG_DIR` 不同都会造成）。
+- 看 `hook_debug.log`：切换轮应为 `switch_research`，后续轮应为 `research_turn_N`。若后续轮变成 `daily_passthrough`，说明 `session_id` 变了或状态文件丢了（每次安装到新配置目录、或重启时 `WORKBUDDY_CONFIG_DIR` 不同都会造成；另外空闲超过 TTL 的旧会话状态会被其他会话的模式切换自动清理，见第 10 节）。
 - 若状态正常但模型仍偶发遗忘：发送一句普通消息触发下一轮锚点注入；或再发一次 `/keyan`（会重新注入完整准则）。长对话每 12 轮会自动重注入一次完整准则。
 
 ## 5. `/richang` 之后模型仍沿用科研模式语气
@@ -68,7 +71,7 @@ python -X utf8 -B scripts/install.py status
 
 ## 7. 安装后 `status` 显示 `NOT READY`
 
-按输出逐项检查：`Install dir` 是否为 `not installed`（重新运行 `install`）；`MISSING` 的文件是否被杀毒软件隔离；`Hook registered` 是否为 `NO`（查看是否被其他工具改写 `settings.json`）。
+按输出逐项检查：`Install dir` 是否为 `not installed`（重新运行 `install`）；`MISSING` 的文件是否被杀毒软件隔离；`Hook registered` 是否为 `NO`（查看是否被其他工具改写 `settings.json`）或条目数不是 `1 entry`（重复注册，重跑 `install` 会先清掉自己的旧条目）；`interpreter` 是否为 `MISSING`（按开头说明重跑 `install` 并指定存在的 `--python`）。
 
 ## 8. 想查看钩子真实收到了什么
 
@@ -86,6 +89,17 @@ python -X utf8 -B scripts/install.py status
 
 并确认 `timeout` 是毫秒（推荐 `5000`）。
 
-## 10. 想快速重置某个会话的模式
+## 10. 想快速重置某个会话的模式 / 手动清理状态文件
 
-停止 WorkBuddy 后删除 `<config>/ecp-mode/state/<session_id>.json` 即可（下次打开该会话按日常模式处理）。不要在 WorkBuddy 运行时删除正在使用的状态文件。
+每个会话的状态文件是 `<config>/ecp-mode/state/<session_id>.json`（`session_id` 会清洗掉 `[A-Za-z0-9_-]` 以外的字符，一般就是原值），内容形如：
+
+```json
+{"mode": "research", "turns": 3, "v": 2, "updated_at": 1798690891}
+```
+
+- `v` 是状态结构版本（当前为 `2`），`updated_at` 是最后一次写入的 Unix 秒。钩子读取只依赖 `mode` 与 `turns`，旧版本留下的、没有这两个字段的文件照样能读，下次切换模式或写入时自动补上。
+- **自动清理**（无需定期手动维护）：每次模式切换（`/keyan`、`/richang` 及其别名与中文切换短语）时，钩子会顺手清理 state 目录（按文件 mtime 判断，不读 `updated_at`）：
+  - 其他会话的 `*.json`：mtime 距今超过 TTL 的删除。TTL 默认 30 天，可用环境变量 `ECP_MODE_STATE_TTL_DAYS` 调整，单位为天、可取小数（`0.5` 即 12 小时，`0` 表示每次切换都清掉其他会话）；非数字、负数或大于等于 36500 时回退为默认 30 天。与其他 `ECP_MODE_*` 变量一样，要设在启动 WorkBuddy 的环境里，改后重启 WorkBuddy 生效。
+  - 遗留的 `.tmp-*.json`（原子写入被打断留下的临时文件）：mtime 超过 1 小时的删除。
+  - 当前会话自己的状态文件不受影响；`hook_debug.log` 不参与这项清理，仍按体积滚动（超过约 120 KB 时截断、保留末尾 60 KB）。清理失败会被静默忽略，不影响模式切换。
+- **手动重置**：停止 WorkBuddy 后删除 `<config>/ecp-mode/state/<session_id>.json` 即可（下次打开该会话按日常模式处理）；想立刻回收空间，可一并删掉 `state/` 下其他久不使用的 `*.json`，不必等自动清理。不要在 WorkBuddy 运行时删除正在使用的状态文件。

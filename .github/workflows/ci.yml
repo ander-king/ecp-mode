@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
@@ -17,9 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-latest has moved to Ubuntu 26.04, where python-versions has no
-        # prebuilt Python 3.9. Pin 24.04 so 3.9 and 3.13 are both available.
+        # prebuilt Python 3.9. Pin 24.04 so 3.9 and 3.13/3.14 are all available.
         os: [ubuntu-24.04, windows-latest]
-        python-version: ["3.9", "3.13"]
+        python-version: ["3.9", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
 

@@ -31,7 +31,7 @@ python -X utf8 -B scripts/install.py install
 | 参数 | 说明 |
 |---|---|
 | `--workbuddy-home DIR` | 指定 WorkBuddy 配置目录；默认 `$WORKBUDDY_CONFIG_DIR` 或 `~/.workbuddy` |
-| `--python PATH` | 写进钩子命令的 Python 解释器路径；默认当前运行安装器的 `sys.executable` |
+| `--python PATH` | 写进钩子命令的 Python 解释器路径；默认当前运行安装器的 `sys.executable`。必须指向存在的解释器（带路径分隔符时要求文件存在，裸命令名要求能在 `PATH` 上找到），否则 `install` 在写入前报错退出 |
 | `--dry-run` | 只打印将要执行的动作，不写任何文件 |
 
 安装完成后脚本会打印目标路径与下一步指引。
@@ -73,11 +73,12 @@ python -X utf8 -B scripts/install.py install
 
 ### 安装器内置的安全保证
 
-1. 先读取并校验 `settings.json`；若 JSON 非法直接报错退出，**不产生任何写入**。
-2. 写入前先把现有 `settings.json` 复制到 `ecp-mode/backups/settings/settings.json.<时间戳>.bak`。
-3. 写入采用同目录临时文件 + 原子替换（`os.replace`）。
-4. 幂等：重复执行不会产生重复钩子；会清理自己旧版本留下的、命令中包含 `ecp_mode_hook.py` 的钩子条目（便于从旧的手动安装迁移）。
-5. 安装后在系统临时目录里运行一次安装版钩子的真实自检：`/keyan` → 科研继承 → `/richang` → 日常放行。
+1. 先校验 `--python`：路径不存在或命令不在 `PATH` 上直接报错退出（返回码 1），**不产生任何写入**。
+2. 再读取并校验 `settings.json`；若 JSON 非法直接报错退出，**不产生任何写入**。
+3. 写入前先把现有 `settings.json` 复制到 `ecp-mode/backups/settings/settings.json.<时间戳>.bak`。
+4. 写入采用同目录临时文件 + 原子替换（`os.replace`）。
+5. 幂等：重复执行不会产生重复钩子；会清理自己旧版本留下的、命令中包含 `ecp_mode_hook.py` 的钩子条目（便于从旧的手动安装迁移）。
+6. 安装后在系统临时目录里运行一次安装版钩子的真实自检：`/keyan` → 科研继承 → `/richang` → 日常放行。
 
 ---
 
@@ -92,7 +93,7 @@ python -X utf8 -B scripts/install.py install
    python -X utf8 -B scripts/install.py status
    ```
 
-   期望看到 `Overall : INSTALLED`。
+   期望看到 `Overall              : INSTALLED`，以及钩子 `command` 下方的 `  interpreter        : <解释器路径> (OK)`。`interpreter` 为 `MISSING` 表示 `command` 里的解释器已不存在（此时 `Overall` 为 `NOT READY`、返回码 1），用 `install --python "<存在的解释器路径>"` 重装即可；若出现 `Update available     : installed vX, repository is vY (re-run install to refresh)`，说明装的是旧版本，重跑 `install` 刷新（详见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)）。
 
 5. 可选：直接调用钩子验证（不依赖宿主）：
 
@@ -135,6 +136,7 @@ python -X utf8 -B scripts/install.py install
 
 - 安装器会覆盖 `<WB>/ecp-mode/` 下的钩子/准则/工具，并把旧 `settings.json` 再备份一份；钩子条目替换为最新命令。
 - 已保存的会话模式状态（`ecp-mode/state/*.json`）保留不动。
+- 升级后用 `python -X utf8 -B scripts/install.py status` 复核：`Install dir` 显示的版本应为新版本，且不再出现 `Update available` 一行；`interpreter` 应为 `OK`。
 - 若你改过 `<WB>/ecp-mode/core/ecp-research-core.md` 且不想被覆盖，请把改动同步回仓库的 `core/ecp-research-core.md` 再升级。
 
 ---

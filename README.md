@@ -168,7 +168,7 @@ python -X utf8 -B -c "import json,glob,os; [print(os.path.basename(p), json.load
 ```
 
 - Windows 实际配置目录以 `install.py` 输出为准（若设置了 `WORKBUDDY_CONFIG_DIR` 则以它为准）。
-- 状态文件只存 `{"mode": "research"|"daily", "turns": n}`；`hook_debug.log` 默认只记录长度、判定结果与命令首词，**不记录你的正文内容**（设置 `ECP_MODE_DEBUG=full` 才会记录前 80 字，仅排障时短时开启）。
+- 状态文件保存 `{"mode": "research"|"daily", "turns": n, "v": 2, "updated_at": <unix秒>}`（`mode`/`turns` 之外是结构版本与更新时间，旧文件缺这两个字段仍兼容）；`hook_debug.log` 默认只记录长度、判定结果与命令首词，**不记录你的正文内容**（设置 `ECP_MODE_DEBUG=full` 才会记录前 80 字，仅排障时短时开启）。
 
 **想修改科研模式准则？**
 只需编辑 `core/ecp-research-core.md`，重新 `install`（或直接把修改后的文件复制到 `<workbuddy-home>/ecp-mode/core/ecp-research-core.md`），**无需改代码、无需重启**，下一条科研消息即读取新准则。若同时维护 Mod 适配器，运行 `python scripts/sync_core.py` 同步。
@@ -183,7 +183,7 @@ ECP 框架的早期对照实验（每格 n=1 的方向性试点，非统计显�
 - 分项均分领先：人工复核边界 9.17 vs 6.33；来源与不确定性 9.17 vs 7.17；抗模板与机制适配 9.33 vs 8.33；科学正确性 9.17 vs 8.00。
 - 暴露并修复的真实短板：ECP 组曾出现“信噪比下降”（该维度 7.50 vs 8.67），甚至写出 9,018 字符；改为在任务指令中给 **硬性字数上限 1,800 字符** 后，同一 ECP 实测输出 **1,698 字符**（压缩 81.2%），且保留了量纲统一、CVaR 尾部风险、人工拍板选项与不确定性区分。因此 `core/ecp-research-core.md` 内置了“一事只说一次 + 硬上限视为不可突破约束 + 轻任务降级”等条款。
 
-自动化测试（本仓库 CI，Ubuntu + Windows，Python 3.9 + 3.13）：覆盖钩子安全契约、模式切换/误触保护/会话隔离/周期性重注入、安装器幂等/备份/卸载/损坏配置中止、核心与 Mod 适配器同步、无个人路径泄漏、ESM 语法检查等 38 项用例。
+自动化测试（本仓库 CI，Ubuntu + Windows，Python 3.9 / 3.13 / 3.14）：覆盖钩子安全契约、模式切换/误触保护/会话隔离/周期性重注入、状态目录自动清理与旧格式兼容、安装器幂等/备份/卸载/损坏配置中止/解释器校验、核心与 Mod 适配器同步、版本记录一致性、无个人路径泄漏、ESM 语法检查等 47 项用例。
 
 ---
 
@@ -206,7 +206,8 @@ ecp-mode/
 │   └── richang.md                 # /richang 自定义斜杠命令
 ├── scripts/
 │   ├── install.py                 # 跨平台安装 / 卸载 / 状态检查
-│   └── sync_core.py               # 把 core 同步进 Mod 适配器并做静态检查
+│   ├── sync_core.py               # 把 core 同步进 Mod 适配器并做静态检查
+│   └── bump_version.py            # 一键同步全部版本记录位置并做一致性校验
 ├── tools/
 │   └── verify_doi.py              # Crossref / OpenAlex 文献 DOI 核验与前沿检索
 ├── plugins/ecp-mode/              # 实验性 Host Mod 适配器（供 Mod-capable 宿主）
@@ -261,7 +262,7 @@ ecp-mode/
 | WorkBuddy 桌面版 5.13.2（Windows） | ✅ 实测通过（Library Runtime；经典双通道） |
 | 其他 WorkBuddy 桌面版本 | 预期可用（依赖公开的 `commands/*.md` 扫描、`settings.json` 的 `hooks.UserPromptSubmit` 与 `additionalContext` 协议）；欢迎反馈 |
 | macOS / Linux | 安装器与钩子为纯 Python 标准库、路径无关，设计上跨平台；未在真机实测 |
-| Python | 3.9+（CI 覆盖 3.9 / 3.13） |
+| Python | 3.9+（CI 覆盖 3.9 / 3.13 / 3.14） |
 | 第三方依赖 | 无（钩子、安装器、测试、DOI 工具均为标准库） |
 | 顶部原生模式 | 科研模式建议选 **Craft**（提供 Bash/Write/Agent 工具）；Ask/Quick 为只读工具集，无法实跑代码 |
 
@@ -275,7 +276,7 @@ ecp-mode/
 - **不碰核心文件**：不修改 `MEMORY.md`、`SOUL.md`、WorkBuddy 安装目录、`app.asar`、`installed_plugins.json`。
 - **只写自己的目录**：安装后新增/修改的只有 `<config>/ecp-mode/`、`<config>/commands/{keyan,richang}.md` 和 `settings.json` 中一条 `hooks.UserPromptSubmit` 条目（改前自动备份）。
 - **异常永不拦截**：钩子所有分支与兜底异常均 `exit 0` 且 stderr 为空；无效 JSON、空输入、路径穿越 `session_id` 都有测试覆盖。
-- **提示词隐私**：调试日志默认只记录元数据；状态文件只保存模式与轮数。
+- **提示词隐私**：调试日志默认只记录元数据；状态文件只保存模式、轮数、结构版本与更新时间（不含提问正文）。
 - **可回滚**：`python scripts/install.py uninstall` 即可撤销；`settings.json` 的多份历史备份在 `ecp-mode/backups/settings/`（卸载后随目录归档到 `ecp-mode.uninstalled-<时间戳>/`）。
 
 漏洞与安全建议请按 [SECURITY.md](SECURITY.md) 私下反馈。
@@ -285,7 +286,7 @@ ecp-mode/
 ## 开发、测试与二次开发
 
 ```bash
-# 运行全部测试（约 30 秒）
+# 运行全部测试（约 30–60 秒）
 python -X utf8 -B -m unittest discover -s tests -v
 
 # 修改 core/ecp-research-core.md 后同步到 Mod 适配器并跑 ESM 语法检查
@@ -293,7 +294,14 @@ python scripts/sync_core.py
 
 # 只检查是否同步
 python scripts/sync_core.py --check
+
+# 升级版本号：同步 VERSION、两处清单、docs/COMPATIBILITY.md 与 Mod 适配器常量
+python scripts/bump_version.py 1.1.0
+python scripts/bump_version.py --check
 ```
+
+- 发版流程：`bump_version.py` 改号 → 手写 `CHANGELOG.md` 条目 → 提交并打 `vX.Y.Z` 标签推送（CI 全绿后再发布 Release）。
+- 状态目录生命周期：`state/<session>.json` 带 `v` 与 `updated_at` 字段；每次模式切换时自动清理超过 30 天未活动的其他会话状态（`ECP_MODE_STATE_TTL_DAYS` 可调）及超过 1 小时的遗留临时文件。
 
 - 钩子行为契约写在 `hooks/ecp_mode_hook.py` 文件头；改逻辑前先看 `tests/test_hook.py`。
 - 安装器行为契约写在 `scripts/install.py` 文件头；改写入逻辑前先看 `tests/test_installer.py`。

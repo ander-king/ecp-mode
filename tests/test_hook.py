@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,13 @@ class HookTestBase(unittest.TestCase):
 
     def state(self, sid):
         return json.loads((Path(self.state_dir) / (sid + ".json")).read_text(encoding="utf-8"))
+
+    def assert_state(self, sid, mode, turns):
+        st = self.state(sid)
+        self.assertEqual(st.get("mode"), mode)
+        self.assertEqual(st.get("turns"), turns)
+        self.assertEqual(st.get("v"), 2)
+        self.assertIsInstance(st.get("updated_at"), int)
 
 
 class TestSafetyContract(HookTestBase):
@@ -122,7 +130,8 @@ class TestModeSwitching(HookTestBase):
         ctx = self.ctx(out)
         self.assertIn("<ecp_research_mode>", ctx)
         self.assertIn("已切入科研模式", ctx)
-        self.assertEqual(self.state("sA"), {"mode": "research", "turns": 0})
+        self.assertEqual(self.state("sA")["mode"], "research")
+        self.assert_state("sA", "research", 0)
 
     def test_raw_keyan_switches_and_forbids_searching_command(self):
         out = self.run_hook({"session_id": "sC", "prompt": "/keyan"})
@@ -194,7 +203,7 @@ class TestResearchLoop(HookTestBase):
         ctx = self.ctx(out)
         self.assertIn("科研模式（ECP）", ctx)
         self.assertIn("ecp-research-core.md", ctx)
-        self.assertEqual(self.state("sR"), {"mode": "research", "turns": 1})
+        self.assert_state("sR", "research", 1)
 
     def test_twelfth_turn_reinjects_full_core(self):
         self.run_hook({"session_id": "s12", "prompt": "/keyan"})
@@ -218,7 +227,7 @@ class TestResearchLoop(HookTestBase):
         ctx = self.ctx(out)
         self.assertIn("已切回日常模式", ctx)
         self.assertIn("失效", ctx)
-        self.assertEqual(self.state("sA"), {"mode": "daily", "turns": 0})
+        self.assert_state("sA", "daily", 0)
         out2 = self.run_hook({"session_id": "sA", "prompt": "普通日常问题"})
         self.assertEqual(self.ctx(out2), "")
 
@@ -242,6 +251,63 @@ class TestResearchLoop(HookTestBase):
     def test_debug_can_be_disabled(self):
         self.run_hook({"session_id": "sOff", "prompt": "hello"}, extra_env={"ECP_MODE_DEBUG": "0"})
         self.assertFalse((Path(self.state_dir) / "hook_debug.log").exists())
+
+
+class TestStateLifecycle(HookTestBase):
+    def _age(self, path: Path, seconds_ago: float) -> None:
+        ts = time.time() - seconds_ago
+        os.utime(path, (ts, ts))
+
+    def test_switch_prunes_idle_session_states_and_abandoned_tmp_files(self):
+        state_dir = Path(self.state_dir)
+        old = state_dir / "s_old.json"
+        old.write_text(json.dumps({"mode": "research", "turns": 4}), encoding="utf-8")
+        fresh = state_dir / "s_fresh.json"
+        fresh.write_text(json.dumps({"mode": "research", "turns": 1}), encoding="utf-8")
+        stale_tmp = state_dir / ".tmp-s_old-999.json"
+        stale_tmp.write_text("{}", encoding="utf-8")
+
+        self._age(old, 40 * 86400)
+        self._age(fresh, 2 * 86400)
+        self._age(stale_tmp, 3 * 3600)
+
+        self.run_hook({"session_id": "s_new", "prompt": "/keyan"})
+
+        self.assertFalse(old.exists(), "idle session state older than 30 days must be pruned")
+        self.assertTrue(fresh.exists(), "a 2-day-old session state must be kept")
+        self.assertFalse(stale_tmp.exists(), "abandoned tmp file older than 1h must be pruned")
+        self.assert_state("s_new", "research", 0)
+
+    def test_state_ttl_is_configurable_via_env(self):
+        state_dir = Path(self.state_dir)
+        recent = state_dir / "s_recent.json"
+        recent.write_text(json.dumps({"mode": "research", "turns": 2}), encoding="utf-8")
+        self._age(recent, 2 * 86400)
+
+        # Default 30-day TTL keeps it; a 1-day TTL set via env prunes it on the next switch.
+        self.run_hook({"session_id": "s_check", "prompt": "/keyan"})
+        self.assertTrue(recent.exists())
+
+        self.run_hook(
+            {"session_id": "s_tight", "prompt": "/keyan"},
+            extra_env={"ECP_MODE_STATE_TTL_DAYS": "1"},
+        )
+        self.assertFalse(recent.exists())
+
+    def test_pruning_never_touches_debug_log(self):
+        self.run_hook({"session_id": "s_debug", "prompt": "/keyan"})
+        log = Path(self.state_dir) / "hook_debug.log"
+        self.assertTrue(log.exists())
+        self._age(log, 400 * 86400)
+        self.run_hook({"session_id": "s_debug", "prompt": "/richang"})
+        self.assertTrue(log.exists(), "hook_debug.log has its own size-based rotation")
+
+    def test_old_schema_state_without_metadata_is_still_readable(self):
+        legacy = Path(self.state_dir) / "s_legacy.json"
+        legacy.write_text(json.dumps({"mode": "research", "turns": 11}), encoding="utf-8")
+        out = self.run_hook({"session_id": "s_legacy", "prompt": "继续分析"})
+        self.assertIn("周期性重注入", self.ctx(out))
+        self.assert_state("s_legacy", "research", 12)
 
 
 if __name__ == "__main__":

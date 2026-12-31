@@ -66,6 +66,17 @@ class TestRepoConsistency(unittest.TestCase):
         )
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
 
+    def test_bump_version_check_passes(self):
+        cp = subprocess.run(
+            [sys.executable, "-X", "utf8", "-B", str(ROOT / "scripts" / "bump_version.py"), "--check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertIn("Version consistent", cp.stdout)
+
     def test_mod_adapter_is_valid_esm(self):
         node = shutil.which("node")
         if not node:

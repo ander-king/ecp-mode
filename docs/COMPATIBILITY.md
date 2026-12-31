@@ -6,8 +6,8 @@
 |---|---|
 | 宿主 | WorkBuddy 桌面版 **5.13.2**（Windows，Electron；核心 CLI 位于 `resources/app.asar.unpacked/cli/`） |
 | 会话运行时 | **Library Runtime**（桌面主聊天进程日志：`[LibraryRuntime] library bootstrap … dispatch skipped`） |
-| 插件版本 | ECP Mode v1.0.2（经典双通道） |
-| Python | 3.14（安装器与钩子仅依赖标准库，CI 覆盖 3.9–3.13） |
+| 插件版本 | ECP Mode v1.1.0（经典双通道） |
+| Python | 3.14（安装器与钩子仅依赖标准库，CI 覆盖 3.9–3.14） |
 | 验证日期 | 2026-12-31 |
 
 > 兼容性结论来自对该版本引擎源码的只读核查与真机验证；WorkBuddy 更新后内部实现可能变化，请以 `python scripts/install.py status` 与 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) 的自检步骤复核。

@@ -30,7 +30,7 @@ python -X utf8 -B -m unittest discover -s tests -v
 2. **不引入第三方依赖**（Python 运行时、钩子、测试均只用标准库）。
 3. **不写个人路径/密钥**：仓库内不得出现个人用户名、绝对盘符路径、Token。测试 `test_no_personal_absolute_paths_leak` 会检查常见泄漏词。
 4. **改 `core/ecp-research-core.md` 后必须运行** `python scripts/sync_core.py` 并提交更新后的 `plugins/ecp-mode/hooks/index.js`（CI 会跑 `--check`）。
-5. **改版本号**：同时更新 `VERSION`、`.codebuddy-plugin/marketplace.json`、`plugins/ecp-mode/.codebuddy-plugin/plugin.json`、`CHANGELOG.md`（测试会校验一致性）。
+5. **改版本号**：运行 `python scripts/bump_version.py X.Y.Z`（自动同步 `VERSION`、`.codebuddy-plugin/marketplace.json`、`plugins/ecp-mode/.codebuddy-plugin/plugin.json`、`docs/COMPATIBILITY.md` 与 Mod 适配器的 `ECP_CORE_VERSION`），再手写 `CHANGELOG.md` 对应条目；`python scripts/bump_version.py --check` 校验全量一致性（CI 亦运行）。
 6. **不要往主准则堆单题特例**：遵循 `docs/PROMPT_FRAMEWORK.md` 的错题分层纪律。
 
 ## 提交 PR

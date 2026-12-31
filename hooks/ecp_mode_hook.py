@@ -26,6 +26,11 @@ DAILY_COMMANDS = ("/richang", "/ecp-daily", "/daily")
 RESEARCH_ALIASES = ("进入科研模式", "切换到科研模式", "切到科研模式", "开启科研模式")
 DAILY_ALIASES = ("切回日常模式", "切换到日常模式", "切到日常模式", "退出科研模式")
 
+REINJECT_EVERY = 12          # re-inject the full core every N research-mode turns
+STATE_SCHEMA = 2             # bumped when the per-session state layout changes
+DEFAULT_STATE_TTL_DAYS = 30  # idle session state files older than this are pruned
+STALE_TMP_SECONDS = 3600     # abandoned atomic-write temp files are pruned after 1h
+
 
 def _base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
@@ -113,12 +118,62 @@ def write_state(sid: str, data: dict) -> None:
     try:
         d = state_dir()
         d.mkdir(parents=True, exist_ok=True)
+        payload = dict(data)
+        payload["v"] = STATE_SCHEMA
+        payload["updated_at"] = int(time.time())
         target = d / f"{sid}.json"
         tmp = d / f".tmp-{sid}-{os.getpid()}.json"
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, target)
     except Exception:
         pass
+
+
+def state_ttl_seconds() -> float:
+    raw = os.environ.get("ECP_MODE_STATE_TTL_DAYS", "").strip()
+    if raw:
+        try:
+            days = float(raw)
+            if 0 <= days < 36500:
+                return days * 86400.0
+        except ValueError:
+            pass
+    return DEFAULT_STATE_TTL_DAYS * 86400.0
+
+
+def prune_state_dir(keep_sid: str) -> None:
+    """Best-effort cleanup run on mode switches: drop idle session states and abandoned tmp files."""
+    try:
+        d = state_dir()
+        if not d.is_dir():
+            return
+        now = time.time()
+        ttl = state_ttl_seconds()
+        keep_name = f"{keep_sid}.json"
+        for p in d.glob("*.json"):
+            if p.name == keep_name:
+                continue
+            try:
+                if now - p.stat().st_mtime > ttl:
+                    p.unlink()
+            except OSError:
+                pass
+        for p in d.glob(".tmp-*.json"):
+            try:
+                if now - p.stat().st_mtime > STALE_TMP_SECONDS:
+                    p.unlink()
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def load_core_text() -> str:
+    """Return the research core text, or an empty string when it cannot be read."""
+    try:
+        return core_file().read_text(encoding="utf-8")
+    except Exception:
+        return ""
 
 
 def extract_user_text(raw_prompt: str) -> str:
@@ -197,10 +252,7 @@ def build_compact_anchor() -> str:
 
 
 def build_research_switch_context() -> str:
-    try:
-        core = core_file().read_text(encoding="utf-8")
-    except Exception:
-        core = build_compact_anchor()
+    core = load_core_text() or build_compact_anchor()
     return (
         "<current_mode>【系统模式切换确认：本会话已切入科研模式（ECP）】"
         "该切换由系统钩子直接生效并记录状态，以下准则自本轮起生效，直至用户切回日常。"
@@ -265,12 +317,14 @@ def main() -> None:
     )
 
     if is_daily_switch:
+        prune_state_dir(sid)
         write_state(sid, {"mode": "daily", "turns": 0})
         append_debug(sid, prompt, user_text, "switch_daily")
         emit({"hookSpecificOutput": {"additionalContext": DAILY_SWITCH_CONTEXT}, "suppressOutput": True})
         return
 
     if is_research_switch:
+        prune_state_dir(sid)
         write_state(sid, {"mode": "research", "turns": 0})
         append_debug(sid, prompt, user_text, "switch_research")
         emit({"hookSpecificOutput": {"additionalContext": build_research_switch_context()}, "suppressOutput": True})
@@ -279,15 +333,13 @@ def main() -> None:
     if mode == "research":
         new_turns = turns + 1
         write_state(sid, {"mode": "research", "turns": new_turns})
-        if new_turns % 12 == 0:
-            try:
-                ctx = (
-                    "<current_mode>【周期性重注入 ECP 科研模式完整准则，优先级说明同前】\n"
-                    + core_file().read_text(encoding="utf-8")
-                    + "\n</current_mode>"
-                )
-            except Exception:
-                ctx = build_compact_anchor()
+        if new_turns % REINJECT_EVERY == 0:
+            core = load_core_text()
+            ctx = (
+                "<current_mode>【周期性重注入 ECP 科研模式完整准则，优先级说明同前】\n"
+                + core
+                + "\n</current_mode>"
+            ) if core else build_compact_anchor()
         else:
             ctx = build_compact_anchor()
         append_debug(sid, prompt, user_text, "research_turn_%d" % new_turns)
