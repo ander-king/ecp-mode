@@ -1,0 +1,18 @@
+{
+  "name": "ecp-mode-market",
+  "description": "ECP Mode — WorkBuddy 科研 / 日常双模式插件市场（本地目录型）",
+  "owner": {
+    "name": "ander-king"
+  },
+  "metadata": {
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "ecp-mode",
+      "description": "科研模式（ECP）与日常模式切换（/keyan、/richang），内化意图理解与按需跨域/前沿外骨骼",
+      "version": "1.0.0",
+      "source": "./plugins/ecp-mode"
+    }
+  ]
+}
